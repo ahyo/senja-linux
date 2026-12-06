@@ -158,6 +158,22 @@ spk list | spk remove NAMA | spk upgrade
   lagi setiap boot. Tanpa partisi itu paket hilang saat dimatikan.
 - `pip` dan `npm -g` memasang ke `~/.local` (sudah ada di `PATH`).
 
+### Dokumen kantor (Word)
+
+```sh
+spk install wordcraft-cli
+wordcraft-cli convert laporan.docx laporan.pdf   # juga odt, rtf, html, md, txt, png
+wordcraft-cli text laporan.docx                  # isi teks saja
+wordcraft-cli render laporan.docx hal1.png       # gambar halaman 1
+```
+
+[WordCraft](https://github.com/storytold/wordcraft) versi command-line, di-compile
+ulang ke biner musl statis. Paket `fonts-office` ikut terpasang: Liberation
+(pengganti Arial, Times New Roman, Courier New), Carlito (Calibri) dan
+Caladea (Cambria) dengan ukuran huruf yang sama, jadi tata letak PDF cocok
+dengan Word. Aplikasi grafis WordCraft belum bisa jalan karena butuh
+Wayland/X11 dan OpenGL.
+
 Membangun paket (cross-compile GCC 15 → musl, semua dari source upstream):
 
 ```sh

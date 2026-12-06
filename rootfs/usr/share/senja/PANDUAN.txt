@@ -80,6 +80,12 @@ Contoh Next.js:
 Buka http://localhost:3000 di browser komputer host (versi portable).
 
 pip install / npm install -g memasang ke ~/.local (sudah di PATH).
+
+Dokumen Word (docx) dari terminal:
+  spk install wordcraft-cli
+  wordcraft-cli convert laporan.docx laporan.pdf   (juga odt, rtf, md, html, txt)
+  wordcraft-cli text laporan.docx                  (isi teks)
+Font pengganti Calibri/Arial/Times (fonts-office) ikut terpasang.
 Tanpa partisi SENJA_DATA, paket hilang saat Senja dimatikan.
 
 ## Menyimpan data secara permanen
