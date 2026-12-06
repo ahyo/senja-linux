@@ -81,6 +81,23 @@ if [ -n "$data" ]; then
     fi
 fi
 
+# user "senja" menjalankan aplikasi Flatpak (Chrome & Electron menolak berjalan sebagai root).
+# Rumahnya dan aplikasi Flatpak ikut tersimpan di SENJA_DATA bila ada.
+mkdir -p /home/senja /var/lib/flatpak
+if mountpoint -q /mnt/data; then
+    mkdir -p /mnt/data/senja /mnt/data/flatpak
+    mount --bind /mnt/data/senja /home/senja
+    mount --bind /mnt/data/flatpak /var/lib/flatpak
+fi
+chown senja:senja /home/senja 2>/dev/null
+# machine-id (D-Bus, Flatpak): tetap sama antar-boot bila ada SENJA_DATA
+if [ -s /mnt/data/machine-id ]; then
+    cp /mnt/data/machine-id /etc/machine-id
+else
+    tr -d - < /proc/sys/kernel/random/uuid > /etc/machine-id
+    mountpoint -q /mnt/data && cp /etc/machine-id /mnt/data/machine-id
+fi
+
 # audio: keluaran HDA bawaannya bisu -> nyalakan + volume awal (codec butuh waktu sejenak)
 [ -d /mnt/drivers/modules ] && ( sleep 2; /usr/bin/senja-audio init 70 >> /run/senja-hw.log 2>&1 ) &
 

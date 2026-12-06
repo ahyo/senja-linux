@@ -1,0 +1,13 @@
+name=dbus version=1.16.4
+desc="D-Bus: bus pesan antarproses (bus sesi untuk aplikasi Flatpak)"
+license="AFL-2.1 OR GPL-2.0-or-later"
+url=https://dbus.freedesktop.org/releases/dbus/dbus-$version.tar.xz
+sha256=d08b05526c2cb7966a5fb79210d6112b1aca3d135f315c1b302e14b4b0297dac
+deps="expat"
+build() {
+    meson_build -Dsystemd=disabled -Dx11_autolaunch=disabled -Dmodular_tests=disabled -Ddoxygen_docs=disabled \
+        -Dducktype_docs=disabled -Dqt_help=disabled -Dxml_docs=disabled -Dapparmor=disabled -Dselinux=disabled \
+        -Dlibaudit=disabled -Dinotify=enabled -Dmessage_bus=true -Dtools=true -Duser_session=false \
+        -Dsession_socket_dir=/tmp -Dsystem_pid_file=/run/dbus/pid -Dsystem_socket=/run/dbus/system_bus_socket
+    rm -rf "$PKG"/usr/share/doc "$PKG"/usr/share/xml "$PKG"/usr/lib/systemd "$PKG"/usr/lib/sysusers.d "$PKG"/usr/lib/tmpfiles.d
+}

@@ -85,3 +85,11 @@ LIBFFI_SHA256=ec4eced49619165c5a18a66b00a0a501250e74eb1b0e7b6547c8beabf95a98e2
 MESON_VER=1.12.1
 MESON_URL=https://files.pythonhosted.org/packages/f9/c9/8c9983f4f3d9c4e22fd76bcf8cd053e4472aefae45fd044669b6daa34b53/meson-$MESON_VER.tar.gz
 MESON_SHA256=ab0a6ca09f8ef70c564c8241fb5a23957886a0b53fb58412b5e07eaf07dba743
+
+# tool host untuk paket berbasis meson/GNOME (dibangun dari source ke $HOSTTOOLS)
+GPERF_VER=3.3
+GPERF_URL=https://ftp.gnu.org/gnu/gperf/gperf-$GPERF_VER.tar.gz
+GPERF_SHA256=fd87e0aba7e43ae054837afd6cd4db03a3f2693deb3619085e6ed9d8d9604ad8
+PYPARSING_VER=3.3.3
+PYPARSING_URL=https://files.pythonhosted.org/packages/e4/11/b213bebff182584360cb8d17c72c1677fec5c5c228de439e63bcf8ab1c8f/pyparsing-$PYPARSING_VER.tar.gz
+PYPARSING_SHA256=928ae7e20211f3b6f3915a72f06a0cfd29ab9d24279dd6346b6b1a7146397d36

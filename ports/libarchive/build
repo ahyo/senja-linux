@@ -1,0 +1,14 @@
+name=libarchive version=3.8.11
+desc="Library arsip (tar, zip, cpio, ...)"
+license=BSD-2-Clause
+url=https://github.com/libarchive/libarchive/releases/download/v$version/libarchive-$version.tar.xz
+sha256=a3dc0872b1b39da34dc18ef1b944f0f11ffd37425d70ae04be679279f1cf43d2
+deps="zlib bzip2 xz zstd openssl"
+build() {
+    ./configure $HOSTCONF --disable-static --disable-bsdtar --disable-bsdcat --disable-bsdcpio --disable-bsdunzip \
+        --with-zlib --with-bz2lib --with-lzma --with-zstd --with-openssl --without-xml2 --without-expat \
+        --without-lz4 --without-libb2 --without-nettle --without-mbedtls --disable-acl
+    make -j"$JOBS"
+    make install DESTDIR="$PKG"
+    rm -rf "$PKG"/usr/share/man
+}

@@ -180,6 +180,26 @@ Caladea (Cambria) dengan ukuran huruf yang sama, jadi tata letak PDF cocok
 dengan Word. Aplikasi grafis WordCraft belum bisa jalan karena butuh
 Wayland/X11 dan OpenGL.
 
+### Aplikasi grafis: Chromium, Chrome, dll. (Flatpak)
+
+```sh
+spk install flatpak                                   # Flatpak 1.18 + remote Flathub
+flatpak install flathub org.chromium.Chromium         # atau com.google.Chrome, dll.
+```
+
+Setelah terpasang, aplikasi muncul di **Pencarian** (Alt+Spasi) dan di dock
+saat berjalan. Dari terminal: `senja-app org.chromium.Chromium`, dan
+`senja-app --list` untuk daftar aplikasi terpasang.
+
+- Aplikasi Flatpak berjalan sebagai user biasa `senja` (uid 1000), bukan root,
+  dengan sandbox bubblewrap/seccomp tetap aktif (Chrome menolak berjalan sebagai
+  root tanpa mematikan sandbox). Desktop, `spk`, dan alat jaringan tetap root.
+- Berkas aplikasi ada di `/home/senja` (Downloads, Documents, Pictures), yang
+  muncul sebagai **Berkas Aplikasi** di aplikasi Berkas.
+- Butuh partisi `SENJA_DATA`: runtime Flatpak berukuran 1–2 GB disimpan di
+  sana (`/var/lib/flatpak`), bukan di RAM.
+- Saat pertama dibuka, Chrome meminta Anda menyetujui syarat layanan Google.
+
 Membangun paket (cross-compile GCC 15 → musl, semua dari source upstream):
 
 ```sh
@@ -195,15 +215,18 @@ tanpa kunci itu paket baru tidak bisa diterima ISO yang sudah beredar.
 
 Secara bawaan Senja berjalan dalam mode live. Beri label `SENJA_DATA` pada
 sebuah partisi (ext2/3/4, FAT, atau exFAT) dan folder rumah `/root` akan
-otomatis disimpan di sana setiap boot, begitu juga paket spk. Paket portable
+otomatis disimpan di sana setiap boot, begitu juga paket spk, aplikasi
+Flatpak (`/var/lib/flatpak`), dan folder aplikasi `/home/senja`. Paket portable
 Windows/Linux sudah membawa disk `senja-data.qcow2` untuk ini.
 
 ## Batasan saat ini
 
 - Render masih di CPU (tanpa akselerasi 3D), tapi tampil lewat KMS + vsync.
 - Aplikasi Wayland memakai buffer memori (`wl_shm`); belum ada dmabuf/EGL,
-  jadi aplikasi yang wajib OpenGL belum jalan. Aplikasi Wayland sendiri
-  datang lewat Flatpak (tahap berikutnya); aplikasi X11 menunggu Xwayland.
+  jadi aplikasi yang wajib OpenGL belum jalan. Chromium/Chrome tetap jalan
+  (render di CPU). Aplikasi yang hanya bisa X11 menunggu Xwayland.
+- Belum ada xdg-desktop-portal: dialog buka/simpan berkas memakai dialog
+  bawaan aplikasi, dan berbagi layar belum bisa.
 - NVIDIA Turing ke atas (RTX) memakai framebuffer firmware (firmware GSP
   terlalu besar).
 - Wi-Fi: Broadcom (brcmfmac/wl) dan kartu yang firmware-nya tidak ada di
@@ -212,8 +235,9 @@ Windows/Linux sudah membawa disk `senja-data.qcow2` untuk ini.
   biasanya tetap jalan lewat HDA, tapi mikrofon digital tidak; laptop yang
   codec-nya hanya lewat SoundWire belum bersuara. Bluetooth belum ada.
 - Python bawaan ISO adalah MicroPython; CPython lengkap lewat `spk install python`.
-- Belum ada browser grafis di dalam Senja. Untuk web dev, buka server dev
-  (port 3000/5173/8080 diteruskan oleh paket portable) dari browser host.
+- Browser grafis datang lewat Flatpak (lihat di atas) dan butuh `SENJA_DATA`.
+  Tanpa itu, buka server dev (port 3000/5173/8080 diteruskan oleh paket
+  portable) dari browser host.
 
 ## Lisensi
 

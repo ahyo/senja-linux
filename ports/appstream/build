@@ -1,0 +1,15 @@
+name=appstream version=1.2.3
+desc="AppStream: metadata katalog aplikasi (dipakai Flatpak)"
+license=LGPL-2.1-or-later
+url=https://www.freedesktop.org/software/appstream/releases/AppStream-$version.tar.xz
+sha256=8daa01a4d66c73f036aa92af9bf76abfe8408eaa76fcda6ca54fa8ef5b93ed17
+deps="glib curl libxml2 libfyaml libxmlb zstd"
+build() {
+    cd "AppStream-$version"     # tarball berawalan ./ sehingga ada satu tingkat folder lagi
+    # data/ hanya membuat metainfo appstreamcli dan butuh appstreamcli host saat cross-compile
+    sed -i "s|^subdir('data/')|# subdir('data/')|" meson.build
+    host_gperf
+    meson_build -Dstemming=false -Dsystemd=false -Dvapi=false -Dqt=false -Dcompose=false -Dapt-support=false \
+        -Dgir=false -Dtools=false -Dzstd-support=true -Dblake3-support=false -Ddisplay-detection=none \
+        -Ddocs=false -Dapidocs=false -Dinstall-docs=false -Dman=false -Dbash-completion=false
+}

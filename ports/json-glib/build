@@ -1,0 +1,11 @@
+name=json-glib version=1.10.8
+desc="Library JSON untuk GLib"
+license=LGPL-2.1-or-later
+url=https://download.gnome.org/sources/json-glib/${version%.*}/json-glib-$version.tar.xz
+sha256=55c5c141a564245b8f8fbe7698663c87a45a7333c2a2c56f06f811ab73b212dd
+deps="glib"
+build() {
+    meson_build -Dintrospection=disabled -Ddocumentation=disabled -Dman=false -Dtests=false \
+        -Dconformance=false -Dnls=disabled -Dinstalled_tests=false
+    rm -rf "$PKG"/usr/libexec/installed-tests "$PKG"/usr/share/installed-tests
+}

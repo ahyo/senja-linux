@@ -1,0 +1,13 @@
+name=libxml2 version=2.15.4
+desc="Library parser XML (dipakai Flatpak dan AppStream)"
+license=MIT
+url=https://download.gnome.org/sources/libxml2/${version%.*}/libxml2-$version.tar.xz
+sha256=98087fd181d9070724f3fbc65c7377db03038eb92bd882374daff44940138821
+deps="zlib"
+build() {
+    ./configure $HOSTCONF --disable-static --without-python --without-icu --without-readline \
+        --without-history --with-zlib --without-docs
+    make -j"$JOBS"
+    make install DESTDIR="$PKG"
+    rm -rf "$PKG"/usr/share/man "$PKG"/usr/share/doc
+}

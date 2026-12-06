@@ -1,0 +1,12 @@
+name=libcap version=2.78
+desc="Library POSIX capabilities (dipakai bubblewrap dan Flatpak)"
+license="BSD-3-Clause OR GPL-2.0-only"
+url=https://mirrors.edge.kernel.org/pub/linux/libs/security/linux-privs/libcap2/libcap-$version.tar.xz
+sha256=0d621e562fd932ccf67b9660fb018e468a683d7b827541df27813228c996bb11
+build() {
+    local mk="prefix=/usr lib=lib CROSS_COMPILE=$TARGET- BUILD_CC=gcc GOLANG=no PAM_CAP=no SHARED=yes RAISE_SETFCAP=no"
+    make -j"$JOBS" $mk
+    make install $mk DESTDIR="$PKG"
+    rm -f "$PKG"/usr/lib/*.a
+    rm -rf "$PKG"/usr/share/man
+}

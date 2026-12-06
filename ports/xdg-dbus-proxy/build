@@ -1,0 +1,9 @@
+name=xdg-dbus-proxy version=0.1.9
+desc="Proxy D-Bus berfilter untuk sandbox Flatpak"
+license=LGPL-2.1-or-later
+url=https://github.com/flatpak/xdg-dbus-proxy/releases/download/$version/xdg-dbus-proxy-$version.tar.xz
+sha256=5450dda586ec3bb3ca709d311e845487883faa3b09cf562608d7e84f4311dced
+deps="glib"
+build() {
+    meson_build -Dman=disabled -Dtests=false
+}

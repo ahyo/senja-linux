@@ -1,0 +1,30 @@
+name=glib version=2.90.2
+desc="GLib: library dasar GNOME (GObject, GIO); dipakai Flatpak, OSTree, AppStream"
+license=LGPL-2.1-or-later
+url=https://download.gnome.org/sources/glib/${version%.*}/glib-$version.tar.xz
+sha256=edf473b4f5ee70a31d2410622ee605dc4a2c8c46dbc0ec53c9abbaf3960232fd
+deps="libffi zlib pcre2"
+GLIB_OPTS="-Dintrospection=disabled -Dtests=false -Dman-pages=disabled -Ddocumentation=false -Dnls=disabled
+    -Dlibmount=disabled -Dselinux=disabled -Dsysprof=disabled -Dlibelf=disabled -Dinstalled_tests=false"
+
+# glib-compile-resources, glib-mkenums, gdbus-codegen dkk. versi host: dipakai paket
+# GNOME berikutnya saat cross-compile. pcre2 host ikut dibangun dari tarball yang sama.
+hostbuild() {
+    [ "$(cat "$NATIVE/.glib" 2>/dev/null)" = "$version" ] && return
+    local pv; pv=$(recipe_var pcre2 version)
+    local p=$W/src/host-pcre2
+    unpack "$(fetch "$(recipe_var pcre2 url)")" "$p"
+    (cd "$p" && env -u CC -u CXX -u CFLAGS -u CXXFLAGS -u LDFLAGS -u AR -u RANLIB -u STRIP -u LD -u NM \
+        ./configure --prefix="$NATIVE" --disable-static >/dev/null && make -j"$JOBS" >/dev/null && make install >/dev/null)
+    local g=$W/src/host-glib
+    unpack "$(fetch "$url")" "$g"
+    meson_native "$g" $GLIB_OPTS
+    echo "$version" > "$NATIVE/.glib"
+}
+build() {
+    meson_build $GLIB_OPTS -Dxattr=true
+    # skrip python untuk pengembang (butuh python di target): tidak ikut paket
+    rm -rf "$PKG"/usr/bin/gdbus-codegen "$PKG"/usr/bin/glib-mkenums "$PKG"/usr/bin/glib-genmarshal \
+           "$PKG"/usr/bin/gtester-report "$PKG"/usr/share/glib-2.0/codegen "$PKG"/usr/share/gdb \
+           "$PKG"/usr/share/bash-completion
+}

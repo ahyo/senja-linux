@@ -141,6 +141,8 @@ build_one() {
         export CFLAGS="-O2 -pipe" CXXFLAGS="-O2 -pipe" LDFLAGS="-Wl,--as-needed"
         export PKG_CONFIG_SYSROOT_DIR=$TCSYS PKG_CONFIG_LIBDIR=$TCSYS/usr/lib/pkgconfig:$TCSYS/usr/share/pkgconfig
         export PKG_CONFIG_PATH=
+        # komponen GnuPG mencari libgpg-error lewat gpgrt-config (versi sysroot, bukan host)
+        export GPGRT_CONFIG="$TCSYS/usr/bin/gpgrt-config --libdir=$TCSYS/usr/lib"
         HOSTCONF="--build=x86_64-pc-linux-gnu --host=$TARGET --prefix=/usr --sysconfdir=/etc --localstatedir=/var --mandir=/usr/share/man --disable-nls"
         SYSROOT=$TCSYS
         cd "$S"
@@ -178,6 +180,80 @@ EOF
         echo "  -> $(basename "$spk"): $(du -h "$spk" | cut -f1) (terpasang $(numfmt --to=iec "$isz"))"
         touch "$stamp"
     )
+}
+
+# --------------------------------------------------------------------------
+# Tool host bersama untuk resep (dibangun dari source upstream, checksum dipatok).
+fetch_sum() { # fetch_sum URL SHA256 -> path
+    local f; f=$(fetch "$1")
+    echo "$2  $f" | sha256sum -c --quiet - >&2 || { echo "checksum salah: $f" >&2; exit 1; }
+    echo "$f"
+}
+host_meson() {     # meson baru (python murni); bookworm hanya punya 1.0
+    [ -f "$HOSTTOOLS/meson/meson.py" ] || unpack "$(fetch_sum "$MESON_URL" "$MESON_SHA256")" "$HOSTTOOLS/meson"
+}
+host_gperf() {
+    [ -x "$HOSTTOOLS/bin/gperf" ] && return
+    local d=$W/src/host-gperf
+    unpack "$(fetch_sum "$GPERF_URL" "$GPERF_SHA256")" "$d"
+    (cd "$d" && env -u CC -u CXX -u CFLAGS -u CXXFLAGS -u LDFLAGS ./configure --prefix="$HOSTTOOLS" >/dev/null \
+        && make -j"$JOBS" >/dev/null && make install >/dev/null)
+}
+host_pyparsing() {
+    if [ ! -d "$HOSTTOOLS/py/pyparsing" ]; then
+        local d=$W/src/host-pyparsing
+        unpack "$(fetch_sum "$PYPARSING_URL" "$PYPARSING_SHA256")" "$d"
+        mkdir -p "$HOSTTOOLS/py" && cp -r "$d/pyparsing" "$HOSTTOOLS/py/"
+    fi
+    export PYTHONPATH=$HOSTTOOLS/py${PYTHONPATH:+:$PYTHONPATH}
+}
+# Library/tool native (mis. glib-compile-resources) dipasang resep di $NATIVE;
+# meson menemukannya lewat pkg-config "native".
+NATIVE=$HOSTTOOLS/native
+
+meson_cross_file() {
+    cat > "$W/meson-cross.ini" <<CROSS
+[binaries]
+c = '$TC/bin/$TARGET-gcc'
+cpp = '$TC/bin/$TARGET-g++'
+ar = '$TC/bin/$TARGET-ar'
+strip = '$TC/bin/$TARGET-strip'
+pkg-config = 'pkg-config'
+[properties]
+sys_root = '$TCSYS'
+pkg_config_libdir = '$TCSYS/usr/lib/pkgconfig:$TCSYS/usr/share/pkgconfig'
+needs_exe_wrapper = true
+[host_machine]
+system = 'linux'
+cpu_family = 'x86_64'
+cpu = 'x86_64'
+endian = 'little'
+CROSS
+}
+
+# meson_build [opsi...]: setup + build + install ke $PKG (cross ke musl), dari $PWD
+meson_build() {
+    host_meson
+    meson_cross_file
+    env -u PKG_CONFIG_SYSROOT_DIR -u PKG_CONFIG_LIBDIR -u PKG_CONFIG_PATH \
+        -u CC -u CXX -u AR -u CFLAGS -u CXXFLAGS -u LDFLAGS PATH="$NATIVE/bin:$PATH" \
+        python3 "$HOSTTOOLS/meson/meson.py" setup _build --cross-file "$W/meson-cross.ini" \
+        --prefix=/usr --libdir=lib --sysconfdir=/etc --localstatedir=/var --buildtype=release \
+        -Ddefault_library=shared -Dwrap_mode=nodownload \
+        -Dbuild.pkg_config_path="$NATIVE/lib/pkgconfig:$NATIVE/share/pkgconfig" "$@"
+    PATH="$NATIVE/bin:$PATH" ninja -C _build -j"$JOBS"
+    PATH="$NATIVE/bin:$PATH" DESTDIR="$PKG" ninja -C _build install
+}
+
+# meson_native DIR [opsi...]: bangun source DIR untuk host, pasang ke $NATIVE
+meson_native() {
+    local d=$1; shift
+    host_meson
+    (cd "$d" && env -u PKG_CONFIG_SYSROOT_DIR -u PKG_CONFIG_LIBDIR -u CC -u CXX -u AR -u CFLAGS -u CXXFLAGS -u LDFLAGS \
+        PKG_CONFIG_PATH="$NATIVE/lib/pkgconfig:$NATIVE/share/pkgconfig" PATH="$NATIVE/bin:$PATH" \
+        python3 "$HOSTTOOLS/meson/meson.py" setup _native --prefix="$NATIVE" --libdir=lib --buildtype=release \
+        -Dwrap_mode=nodownload -Dc_link_args="-Wl,-rpath,$NATIVE/lib" "$@" >/dev/null \
+     && ninja -C _native -j"$JOBS" >/dev/null && ninja -C _native install >/dev/null)
 }
 
 # --------------------------------------------------------------------------

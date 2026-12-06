@@ -1,0 +1,13 @@
+name=libfyaml version=0.9.6
+desc="Parser YAML 1.2 (dipakai AppStream)"
+license=MIT
+url=https://github.com/pantoniou/libfyaml/releases/download/v$version/libfyaml-$version.tar.gz
+sha256=a59cc3331e2eb903ec36933ad52a45888041cac31e44f553a00511131242c483
+build() {
+    ./configure $HOSTCONF --disable-static --disable-network
+    make -j"$JOBS"
+    make install DESTDIR="$PKG"
+    # configure menulis hasil AC_SEARCH_LIBS ("none required") apa adanya ke .pc
+    sed -i "s/ none required//" "$PKG"/usr/lib/pkgconfig/libfyaml.pc
+    rm -rf "$PKG"/usr/share/man
+}

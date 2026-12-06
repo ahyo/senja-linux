@@ -1,0 +1,38 @@
+#!/bin/sh
+# senja-app ID [argumen...]  - jalankan aplikasi Flatpak sebagai user "senja".
+#
+# Desktop Senja berjalan sebagai root, tetapi Chrome dan aplikasi Electron menolak
+# berjalan sebagai root (sandbox-nya butuh user biasa). senja-app menyiapkan sesi
+# kecil untuk user senja: runtime dir, bus D-Bus sesi, socket Wayland dari sde.
+#
+#   senja-app com.google.Chrome
+#   senja-app --list            daftar aplikasi Flatpak terpasang
+U=senja
+uid=$(id -u $U 2>/dev/null) || { echo "senja-app: user $U tidak ada" >&2; exit 1; }
+command -v flatpak >/dev/null || { echo "senja-app: Flatpak belum terpasang (spk install flatpak)" >&2; exit 1; }
+[ "$1" = --list ] && exec flatpak list --app --columns=application,name
+[ -n "$1" ] || { sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit 1; }
+
+R=/run/user/$uid
+mkdir -p $R && chown $U:$U $R && chmod 700 $R
+[ -S $R/wayland-0 ] || { echo "senja-app: sde belum menyediakan socket Wayland di $R" >&2; exit 1; }
+export HOME=/home/$U USER=$U LOGNAME=$U SHELL=/bin/sh XDG_RUNTIME_DIR=$R WAYLAND_DISPLAY=wayland-0
+export XDG_DATA_DIRS=/var/lib/flatpak/exports/share:/usr/share XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=Senja
+export DBUS_SESSION_BUS_ADDRESS=unix:path=$R/bus
+unset DISPLAY XAUTHORITY
+# folder standar agar unduhan/dokumen aplikasi mudah ditemukan di Berkas ("Berkas Aplikasi")
+for d in Downloads Documents Pictures; do
+    [ -d $HOME/$d ] || { mkdir -p $HOME/$d && chown $U:$U $HOME/$d; }
+done
+cd $HOME
+
+# bus sesi D-Bus milik user senja (sekali per boot); portal Flatpak diaktifkan lewat bus ini
+if ! [ -S $R/bus ] || ! pgrep -u $uid -x dbus-daemon >/dev/null; then
+    rm -f $R/bus
+    setuidgid $U dbus-daemon --session --address=unix:path=$R/bus --fork --nopidfile >/dev/null 2>&1
+    i=0; while [ ! -S $R/bus ] && [ $i -lt 30 ]; do sleep 0.1; i=$((i+1)); done
+fi
+
+log=$R/senja-app.log
+echo "== $(date '+%F %T') $*" >> $log; chown $U:$U $log
+exec setuidgid $U flatpak run "$@" >> $log 2>&1

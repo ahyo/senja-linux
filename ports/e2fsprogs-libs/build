@@ -1,0 +1,13 @@
+name=e2fsprogs-libs version=1.47.4
+desc="libe2p + header ext2fs dari e2fsprogs: atribut berkas ext2/3/4 (dipakai OSTree)"
+license=LGPL-2.0-only
+url=https://mirrors.edge.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v$version/e2fsprogs-$version.tar.xz
+sha256=fd5bf388cbdbe006a3d3b318d983b2948382440acc85a87f1e7d108653e8db0b
+build() {
+    ./configure $HOSTCONF --enable-elf-shlibs --disable-fuse2fs --disable-uuidd --disable-defrag \
+        --disable-debugfs --disable-imager --disable-resizer --disable-e2initrd-helper --disable-fsck
+    make -j"$JOBS" libs
+    make -C lib/e2p install DESTDIR="$PKG"
+    install -Dm644 -t "$PKG"/usr/include/ext2fs lib/ext2fs/ext2_fs.h lib/ext2fs/ext2_types.h
+    rm -f "$PKG"/usr/lib/*.a
+}

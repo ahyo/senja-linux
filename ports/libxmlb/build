@@ -1,0 +1,10 @@
+name=libxmlb version=0.3.30
+desc="Library XML biner cepat (dipakai AppStream)"
+license=LGPL-2.1-or-later
+url=https://github.com/hughsie/libxmlb/releases/download/$version/libxmlb-$version.tar.xz
+sha256=2cb894b873aac5fc9e9b6228d4e795f7236d16e429ed2de8f95179a131be3a68
+deps="glib xz zstd"
+build() {
+    meson_build -Dgtkdoc=false -Dintrospection=false -Dtests=false -Dstemmer=false -Dcli=false \
+        -Dlzma=enabled -Dzstd=enabled
+}

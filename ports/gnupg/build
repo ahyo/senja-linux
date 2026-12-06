@@ -1,0 +1,15 @@
+name=gnupg version=2.5.24
+desc="GnuPG: tanda tangan & enkripsi OpenPGP (memverifikasi repo Flatpak)"
+license=GPL-3.0-or-later
+url=https://gnupg.org/ftp/gcrypt/gnupg/gnupg-$version.tar.bz2
+sha256=bf149d01a2b9fcc0e4589b8ae8697d3d5c557ea48ed95a3fa55dd3b1187e6039
+deps="libgpg-error libassuan npth libgcrypt libksba zlib"
+build() {
+    ./configure $HOSTCONF --disable-doc --disable-tests --disable-gpgsm --disable-scdaemon --disable-dirmngr \
+        --disable-keyboxd --disable-tpm2d --disable-wks-tools --disable-card-support --disable-ldap \
+        --disable-sqlite --disable-gnutls --disable-ntbtls --disable-libdns --disable-photo-viewers \
+        --disable-bzip2 --without-readline --without-tss
+    make -j"$JOBS"
+    make install DESTDIR="$PKG"
+    rm -rf "$PKG"/usr/share/man "$PKG"/usr/share/doc
+}

@@ -1,0 +1,11 @@
+name=expat version=2.11.0
+desc="Parser XML stream (dipakai D-Bus)"
+license=MIT
+url=https://github.com/libexpat/libexpat/releases/download/R_${version//./_}/expat-$version.tar.xz
+sha256=61e7614b602201c28a189dafee78f5bceaee192bbde46a930752ff09cf5542fa
+build() {
+    ./configure $HOSTCONF --disable-static --without-docbook --without-examples --without-tests --without-xmlwf
+    make -j"$JOBS"
+    make install DESTDIR="$PKG"
+    rm -rf "$PKG"/usr/share/man "$PKG"/usr/share/doc
+}

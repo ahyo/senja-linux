@@ -29,6 +29,9 @@ void wl_quit(void) {}
 
 #include <errno.h>
 #include <fcntl.h>
+#include <pwd.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <signal.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -1372,6 +1375,32 @@ static void bind_decom(struct wl_client *c, void *data, uint32_t ver, uint32_t i
 }
 
 /* ======================================================= API untuk WM */
+/* Aplikasi Flatpak berjalan sebagai user "senja" (bukan root): beri socket kedua
+   di runtime dir miliknya, /run/user/<uid>/wayland-0. */
+static void add_user_socket(void)
+{
+    struct passwd *pw = getpwnam("senja");
+    if (!pw || !pw->pw_uid) return;
+    char dir[64], path[108];
+    snprintf(dir, sizeof dir, "/run/user/%d", (int)pw->pw_uid);
+    mkdir("/run/user", 0755);
+    mkdir(dir, 0700);
+    if (chown(dir, pw->pw_uid, pw->pw_gid) < 0) return;
+    snprintf(path, sizeof path, "%s/wayland-0", dir);
+    unlink(path);
+    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (fd < 0) return;
+    struct sockaddr_un a = { .sun_family = AF_UNIX };
+    snprintf(a.sun_path, sizeof a.sun_path, "%s", path);
+    if (bind(fd, (struct sockaddr *)&a, sizeof a) < 0 || chown(path, pw->pw_uid, pw->pw_gid) < 0 ||
+        listen(fd, 128) < 0 || wl_display_add_socket_fd(D, fd) < 0) {
+        close(fd);
+        unlink(path);
+        return;
+    }
+    fprintf(stderr, "sde: socket Wayland untuk %s di %s\n", pw->pw_name, path);
+}
+
 int wl_init(void)
 {
     const char *rt = getenv("XDG_RUNTIME_DIR");
@@ -1404,6 +1433,7 @@ int wl_init(void)
         if (write(keymap_fd, KEYMAP_US, keymap_size) != keymap_size) { close(keymap_fd); keymap_fd = -1; }
         else fcntl(keymap_fd, F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE | F_SEAL_SEAL);
     }
+    add_user_socket();
     setenv("WAYLAND_DISPLAY", sock, 1);
     /* toolkit: pakai Wayland bila ada */
     setenv("GDK_BACKEND", "wayland", 0);

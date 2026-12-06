@@ -346,11 +346,11 @@ stage_rootfs() {
     chmod 1777 tmp var/tmp; chmod 700 root
     cp -a "$W/busybox-install/." "$ROOTFS/"
     rm -f "$ROOTFS/linuxrc"
-    ln -sf /bin/busybox init
+    # /init (dari rootfs/init) memindahkan sistem ke tmpfs lalu menjalankan /sbin/init
 
     # overlay konfigurasi milik Senja
     cp -a "$SRC/rootfs/." "$ROOTFS/"
-    chmod +x "$ROOTFS"/etc/init.d/* "$ROOTFS"/usr/bin/* "$ROOTFS"/usr/share/udhcpc/* 2>/dev/null || true
+    chmod +x "$ROOTFS"/init "$ROOTFS"/etc/init.d/* "$ROOTFS"/usr/bin/* "$ROOTFS"/usr/share/udhcpc/* 2>/dev/null || true
 
     cat > etc/os-release <<EOF
 NAME="$DISTRO_NAME"

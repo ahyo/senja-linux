@@ -31,6 +31,7 @@ typedef struct {
 
 static const struct { const char *label; const char *path; } PLACES[] = {
     { "Rumah", "/root" }, { "Proyek", "/root/Projects" }, { "Unduhan", "/root/Downloads" },
+    { "Berkas Aplikasi", "/home/senja" },   /* rumah aplikasi Flatpak (user senja) */
     { NULL, NULL },
     { "Sistem", "/" }, { "Sementara", "/tmp" }, { "Perangkat", "/mnt" },
 };

@@ -1,5 +1,6 @@
 root:x:0:
 tty:x:5:
-video:x:44:
+video:x:44:senja
 input:x:97:
+senja:x:1000:
 nogroup:x:65534:

@@ -88,6 +88,21 @@ Dokumen Word (docx) dari terminal:
 Font pengganti Calibri/Arial/Times (fonts-office) ikut terpasang.
 Tanpa partisi SENJA_DATA, paket hilang saat Senja dimatikan.
 
+## Browser & aplikasi grafis (Flatpak)
+
+Butuh partisi SENJA_DATA (runtime Flatpak berukuran 1-2 GB).
+
+  spk install flatpak
+  flatpak install flathub org.chromium.Chromium   (atau com.google.Chrome)
+
+Aplikasi lalu muncul di Pencarian (Alt+Spasi). Dari terminal:
+  senja-app org.chromium.Chromium     jalankan aplikasi
+  senja-app --list                    aplikasi Flatpak terpasang
+
+Aplikasi Flatpak berjalan sebagai user "senja" (bukan root) di dalam
+sandbox. Berkasnya ada di /home/senja (Downloads, Documents), yaitu
+"Berkas Aplikasi" di aplikasi Berkas.
+
 ## Menyimpan data secara permanen
 
 Secara bawaan semua perubahan hilang saat dimatikan (mode live).
@@ -95,8 +110,8 @@ Buat partisi (ext4 / FAT / exFAT) berlabel SENJA_DATA, misalnya:
 
     mkfs.ext2 -L SENJA_DATA /dev/sdb1
 
-Saat boot, folder rumah (/root) dan paket spk otomatis disimpan di
-partisi itu. Versi portable sudah membawa disk senja-data.qcow2.
+Saat boot, folder rumah (/root), paket spk, aplikasi Flatpak dan
+/home/senja otomatis disimpan di partisi itu. Versi portable sudah membawa disk senja-data.qcow2.
 
 ## Hardware & kartu grafis
 

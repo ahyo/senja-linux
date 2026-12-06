@@ -1,0 +1,20 @@
+name=ostree version=2026.7
+desc="libostree: penyimpanan berversi (dasar repo Flatpak)"
+license=LGPL-2.0-or-later
+url=https://github.com/ostreedev/ostree/releases/download/v$version/libostree-$version.tar.xz
+sha256=43e0295e869927edfd41e7cb9cdf5ca8f8515a6f1460af4b381f1f701168494c
+deps="glib curl gpgme libarchive xz zlib openssl e2fsprogs-libs"
+build() {
+    # tool glib versi host (pkg-config sysroot menunjuk ke versi target)
+    export GLIB_MKENUMS=$NATIVE/bin/glib-mkenums GLIB_COMPILE_RESOURCES=$NATIVE/bin/glib-compile-resources \
+           GDBUS_CODEGEN=$NATIVE/bin/gdbus-codegen GLIB_GENMARSHAL=$NATIVE/bin/glib-genmarshal
+    ./configure $HOSTCONF --disable-static --with-curl --without-soup --without-soup3 --with-gpgme \
+        --with-libarchive --with-crypto=openssl --without-composefs \
+        --without-selinux --without-libsystemd --without-libmount --without-avahi --without-dracut \
+        --without-mkinitcpio --disable-rofiles-fuse --disable-gtk-doc --disable-man --disable-introspection \
+        --disable-installed-tests --disable-glibtest
+    make -j"$JOBS"
+    make install DESTDIR="$PKG"
+    rm -rf "$PKG"/usr/share/man "$PKG"/usr/lib/systemd "$PKG"/usr/lib/dracut "$PKG"/usr/lib/tmpfiles.d \
+           "$PKG"/usr/share/bash-completion "$PKG"/etc/grub.d "$PKG"/usr/lib/ostree/ostree-grub-generator
+}

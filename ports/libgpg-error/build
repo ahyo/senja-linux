@@ -1,0 +1,11 @@
+name=libgpg-error version=1.61
+desc="Kode error bersama untuk komponen GnuPG"
+license=LGPL-2.1-or-later
+url=https://gnupg.org/ftp/gcrypt/libgpg-error/libgpg-error-$version.tar.bz2
+sha256=7a85413f2bc354f4f8aa832b718af122e48965e9e0eb9012ee659c13c6385c93
+build() {
+    ./configure $HOSTCONF --disable-static --disable-doc --disable-tests --disable-languages
+    make -j"$JOBS"
+    make install DESTDIR="$PKG"
+    rm -rf "$PKG"/usr/share/man "$PKG"/usr/share/common-lisp
+}

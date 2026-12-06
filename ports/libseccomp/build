@@ -1,0 +1,12 @@
+name=libseccomp version=2.6.2
+desc="Library filter syscall seccomp (sandbox Flatpak)"
+license=LGPL-2.1-only
+url=https://github.com/seccomp/libseccomp/releases/download/v$version/libseccomp-$version.tar.gz
+sha256=6b845d352c6d7887d8d134c43d86850d40f5dcee11ad1675c18197ae4d869d42
+build() {
+    host_gperf
+    ./configure $HOSTCONF --disable-static --disable-python
+    make -j"$JOBS"
+    make install DESTDIR="$PKG"
+    rm -rf "$PKG"/usr/share/man
+}

@@ -342,6 +342,16 @@ static Window *win_at(int x, int y, int margin)
     return NULL;
 }
 
+/* menu popup (Wayland) digambar di atas dock & bilah menu, jadi ia juga menang saat diklik */
+static Window *popup_at(int x, int y)
+{
+    for (int i = nwin - 1; i >= 0; i--) {
+        Window *w = wins[i];
+        if (w->popup && !w->minimized && !w->closing && rect_has(frame_rect(w), x, y)) return w;
+    }
+    return NULL;
+}
+
 /* ------------------------------------------------------------ dock */
 typedef struct { int kind; int icon; const char *name; const AppClass *app; Window *win; } DockDef;
 enum { DK_APP, DK_SEARCH, DK_MIN, DK_RUN };
@@ -926,7 +936,7 @@ static void draw_menubar(void)
 }
 
 /* ------------------------------------------------------------ Spotlight */
-enum { R_APP, R_FILE, R_RUN, R_CALC };
+enum { R_APP, R_FILE, R_RUN, R_CALC, R_EXT };
 typedef struct { int kind, icon; char title[160], sub[300], path[512]; const AppClass *app; } Result;
 
 static struct {
@@ -1016,6 +1026,68 @@ static double c_expr(void)
     }
 }
 
+/* aplikasi dari berkas .desktop: aplikasi Flatpak (dijalankan sebagai user senja lewat
+   senja-app) dan aplikasi grafis lain di /usr/share/applications */
+typedef struct { char name[96], keys[200], run[320]; } ExtApp;
+static ExtApp *extapps;
+static int nextapps;
+
+static void scan_desktop_dir(const char *dir, int flatpak)
+{
+    DIR *d = opendir(dir);
+    if (!d) return;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        size_t n = strlen(e->d_name);
+        if (n < 9 || strcmp(e->d_name + n - 8, ".desktop")) continue;
+        char path[600], line[1024];
+        snprintf(path, sizeof path, "%s/%s", dir, e->d_name);
+        FILE *f = fopen(path, "r");
+        if (!f) continue;
+        ExtApp a = { 0 };
+        char exec[300] = "";
+        int in = 0, hide = 0, app = 0;
+        while (fgets(line, sizeof line, f)) {
+            line[strcspn(line, "\r\n")] = 0;
+            if (line[0] == '[') { in = !strcmp(line, "[Desktop Entry]"); continue; }
+            if (!in) continue;
+            if (!strncmp(line, "Name=", 5) && !a.name[0]) snprintf(a.name, sizeof a.name, "%s", line + 5);
+            else if (!strncmp(line, "Keywords=", 9) || !strncmp(line, "GenericName=", 12))
+                snprintf(a.keys + strlen(a.keys), sizeof a.keys - strlen(a.keys), "%s ", strchr(line, '=') + 1);
+            else if (!strncmp(line, "Exec=", 5)) snprintf(exec, sizeof exec, "%s", line + 5);
+            else if (!strcmp(line, "NoDisplay=true") || !strcmp(line, "Hidden=true") || !strcmp(line, "Terminal=true")) hide = 1;
+            else if (!strcmp(line, "Type=Application")) app = 1;
+        }
+        fclose(f);
+        if (hide || !app || !a.name[0] || !exec[0]) continue;
+        if (flatpak) {                  /* id aplikasi = nama berkas tanpa .desktop */
+            e->d_name[n - 8] = 0;
+            snprintf(a.run, sizeof a.run, "senja-app '%s'", e->d_name);
+        } else {                        /* buang kode %f %U dsb. */
+            char *o = a.run;
+            for (const char *q = exec; *q && o < a.run + sizeof a.run - 1; q++) {
+                if (*q == '%' && q[1]) { q++; continue; }
+                *o++ = *q;
+            }
+            *o = 0;
+        }
+        ExtApp *na = realloc(extapps, (nextapps + 1) * sizeof *na);
+        if (!na) break;
+        extapps = na;
+        extapps[nextapps++] = a;
+    }
+    closedir(d);
+}
+
+static void scan_ext_apps(void)
+{
+    free(extapps);
+    extapps = NULL;
+    nextapps = 0;
+    scan_desktop_dir("/var/lib/flatpak/exports/share/applications", 1);
+    scan_desktop_dir("/usr/share/applications", 0);
+}
+
 static void spot_update(void)
 {
     const char *q = SP.in.text;
@@ -1048,6 +1120,14 @@ static void spot_update(void)
             *r = (Result){ .kind = R_APP, .icon = apps[i].icon, .app = apps[i].app };
             snprintf(r->title, sizeof r->title, "%s", apps[i].app->name);
             snprintf(r->sub, sizeof r->sub, "Aplikasi");
+        }
+    for (int i = 0; i < nextapps && SP.nres < 8 && *q; i++)
+        if (ci_contains(extapps[i].name, q) || ci_contains(extapps[i].keys, q)) {
+            Result *r = &SP.res[SP.nres++];
+            *r = (Result){ .kind = R_EXT, .icon = -2 };
+            snprintf(r->title, sizeof r->title, "%s", extapps[i].name);
+            snprintf(r->sub, sizeof r->sub, "%s", strncmp(extapps[i].run, "senja-app ", 10) ? "Aplikasi" : "Aplikasi Flatpak");
+            snprintf(r->path, sizeof r->path, "%s", extapps[i].run);
         }
     for (int i = 0; i < SP.nfiles && SP.nres < 7 && *q; i++) {
         const char *base = strrchr(SP.files[i], '/');
@@ -1089,6 +1169,7 @@ void wm_spotlight(void)
     SP.nfiles = 0;
     const char *h = getenv("HOME");
     index_dir(h ? h : "/root", 0);
+    scan_ext_apps();
     SP.open = 1;
     inputbar_start(&SP.in, 0, "", "");
     spot_update();
@@ -1103,6 +1184,7 @@ static void spot_run(int i)
     if (r.kind == R_APP) app_launch(r.app);
     else if (r.kind == R_FILE) open_path(r.path);
     else if (r.kind == R_CALC) clipboard_set(r.path, (int)strlen(r.path));
+    else if (r.kind == R_EXT) spawn_detached(r.path);
     else if (r.kind == R_RUN) {
         char cmd[700];
         snprintf(cmd, sizeof cmd, "%s", r.path);
@@ -1135,6 +1217,7 @@ static void draw_spotlight(void)
         int hot = i == SP.sel;
         if (hot) fill_rrect(&scene, b.x + SC(6), y, b.w - SC(12), SC(44), SC(8), T.accent);
         if (rs->icon >= 0) draw_icon(&scene, rs->icon, b.x + SC(14), y + SC(6), SC(32));
+        else if (rs->icon == -2) draw_letter_icon(&scene, rs->title, b.x + SC(14), y + SC(6), SC(32));
         else {
             struct stat st;
             int dir = !stat(rs->path, &st) && S_ISDIR(st.st_mode);
@@ -1328,9 +1411,11 @@ static void render(void)
     Window *f = wm_focused(), *fo = f;
     while (fo && fo->owner) fo = fo->owner;
     for (int i = 0; i < nwin; i++)
-        if (!wins[i]->minimized && !wins[i]->closing) draw_window(wins[i], wins[i] == f || wins[i] == fo);
+        if (!wins[i]->minimized && !wins[i]->closing && !wins[i]->popup) draw_window(wins[i], wins[i] == f || wins[i] == fo);
     draw_dock();
     draw_menubar();
+    for (int i = 0; i < nwin; i++)
+        if (!wins[i]->minimized && !wins[i]->closing && wins[i]->popup) draw_window(wins[i], 1);
     draw_menu();
     draw_switcher();
     draw_spotlight();
@@ -1492,7 +1577,8 @@ static void handle_motion(Event *e)
     }
 
     /* dock */
-    int in_dock = rect_has(dock_zone(), e->x, e->y) && e->y >= dock_panel.y - SC(4) - (dock_in ? dock_base() * 6 / 10 : 0);
+    int in_dock = rect_has(dock_zone(), e->x, e->y) && e->y >= dock_panel.y - SC(4) - (dock_in ? dock_base() * 6 / 10 : 0)
+                  && !popup_at(e->x, e->y);
     int hov = in_dock ? dock_hit(e->x, e->y) : -1;
     if (in_dock || dock_in || hov != dock_hover) {
         dock_in = in_dock;
@@ -1501,7 +1587,7 @@ static void handle_motion(Event *e)
     }
 
     /* lampu jendela & kursor */
-    Window *w = e->y >= MB_H ? win_at(e->x, e->y, SC(4)) : NULL;
+    Window *w = e->y >= MB_H || popup_at(e->x, e->y) ? win_at(e->x, e->y, SC(4)) : NULL;
     int lh = -1, shape = CUR_ARROW;
     Window *hv = NULL;
     if (w && !in_dock) {
@@ -1561,7 +1647,7 @@ static void handle_down(Event *e)
         menu_close();
         return;
     }
-    if (e->y < MB_H) {
+    if (e->y < MB_H && !popup_at(e->x, e->y)) {
         if (rect_has(status_search, e->x, e->y)) { wm_spotlight(); return; }
         if (rect_has(status_vol, e->x, e->y)) { volume_change(0, 1); return; }
         if (rect_has(status_net, e->x, e->y)) { terminal_open(getenv("HOME"), "senja-wifi menu"); return; }
@@ -1569,7 +1655,7 @@ static void handle_down(Event *e)
             if (rect_has(menu_rects[i], e->x, e->y)) { menu_show(i); return; }
         return;
     }
-    int di = dock_hit(e->x, e->y);
+    int di = popup_at(e->x, e->y) ? -1 : dock_hit(e->x, e->y);
     if (di >= 0 && e->button == 1) { dock_click(di); return; }
 
     Window *w = win_at(e->x, e->y, SC(4));

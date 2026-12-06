@@ -1,0 +1,12 @@
+name=zstd version=1.6.0
+desc="Kompresi Zstandard (library + perintah zstd)"
+license="BSD-3-Clause OR GPL-2.0-only"
+url=https://github.com/facebook/zstd/releases/download/v$version/zstd-$version.tar.gz
+sha256=2ba599ae2a257976278e7e71e998433a387bfd18aa7b78678229fd5d84f5e9b8
+build() {
+    make -j"$JOBS" -C lib lib-release PREFIX=/usr
+    make -j"$JOBS" -C programs zstd-release PREFIX=/usr HAVE_ZLIB=0 HAVE_LZMA=0 HAVE_LZ4=0
+    make -C lib install-shared install-includes install-pc PREFIX=/usr DESTDIR="$PKG"
+    make -C programs install PREFIX=/usr DESTDIR="$PKG"
+    rm -rf "$PKG"/usr/share/man
+}

@@ -1,0 +1,11 @@
+name=gdk-pixbuf version=2.44.8
+desc="Library pemuat gambar GdkPixbuf (validasi ikon Flatpak)"
+license=LGPL-2.1-or-later
+url=https://download.gnome.org/sources/gdk-pixbuf/${version%.*}/gdk-pixbuf-$version.tar.xz
+sha256=919f529512961a12e81cd4b4b466a48c3933469e7f9a310c6513cd4fb252ba3c
+deps="glib libpng"
+build() {
+    meson_build -Dpng=enabled -Djpeg=disabled -Dtiff=disabled -Dgif=disabled -Dglycin=disabled -Dothers=disabled \
+        -Dbuiltin_loaders=all -Dintrospection=disabled -Dman=false -Dgtk_doc=false -Ddocumentation=false \
+        -Dtests=false -Dinstalled_tests=false -Dthumbnailer=disabled -Dgio_sniffing=false
+}
