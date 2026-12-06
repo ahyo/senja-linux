@@ -385,12 +385,21 @@ e23b8c88222a4717245f96d3b36dfe7522cf40cde71db83ee02df6d484484a51  senja-linux-0.
     <ol class="tl">
       <li class="wip">
         <div class="when">Now<span class="tag">In development</span></div>
-        <h3>Wayland, Xwayland and Flatpak</h3>
+        <h3>Flatpak and Xwayland</h3>
         <ul>
-          <li>Senja Desktop becomes a Wayland compositor, so GTK, Qt and Electron apps open as normal Senja windows.</li>
-          <li>Xwayland for older X11 apps, with Senja Desktop as their window manager.</li>
           <li>Flatpak, so apps from Flathub such as Chrome, Firefox, VS Code and LibreOffice can be installed.</li>
+          <li>Xwayland for older X11 apps, with Senja Desktop as their window manager.</li>
         </ul>
+      </li>
+      <li>
+        <div class="when">6 December 2026</div>
+        <h3>Senja Desktop speaks Wayland</h3>
+        <ul>
+          <li>Senja Desktop is now also a Wayland compositor. Wayland apps open as normal Senja windows, with a place in the dock, Alt+Tab and the menu bar.</li>
+          <li>Apps can use Senja's title bar or draw their own, and menus, pop-ups, custom cursors, the keyboard and copy and paste all work.</li>
+          <li>This is the base for the next steps: Flatpak apps and Xwayland.</li>
+        </ul>
+        <a class="src" href="https://github.com/ahyo/senja-linux/commit/04ab5c3">commit 04ab5c3</a>
       </li>
       <li>
         <div class="when">6 December 2026</div>
