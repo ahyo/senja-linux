@@ -19,7 +19,12 @@ mkdir -p $R && chown $U:$U $R && chmod 700 $R
 export HOME=/home/$U USER=$U LOGNAME=$U SHELL=/bin/sh XDG_RUNTIME_DIR=$R WAYLAND_DISPLAY=wayland-0
 export XDG_DATA_DIRS=/var/lib/flatpak/exports/share:/usr/share XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=Senja
 export DBUS_SESSION_BUS_ADDRESS=unix:path=$R/bus
-unset DISPLAY XAUTHORITY
+unset XAUTHORITY
+# aplikasi X11 lewat Xwayland (spk install xwayland): sde membuka socket X saat menyala
+if [ -z "$DISPLAY" ]; then
+    for x in /tmp/.X11-unix/X*; do [ -S "$x" ] && { export DISPLAY=":${x##*/X}"; break; }; done
+fi
+[ -n "$DISPLAY" ] || NOX="(aplikasi yang hanya mendukung X11 butuh: spk install xwayland)"
 # folder standar agar unduhan/dokumen aplikasi mudah ditemukan di Berkas ("Berkas Aplikasi")
 for d in Downloads Documents Pictures; do
     [ -d $HOME/$d ] || { mkdir -p $HOME/$d && chown $U:$U $HOME/$d; }
@@ -34,5 +39,5 @@ if ! [ -S $R/bus ] || ! pgrep -u $uid -x dbus-daemon >/dev/null; then
 fi
 
 log=$R/senja-app.log
-echo "== $(date '+%F %T') $*" >> $log; chown $U:$U $log
+echo "== $(date '+%F %T') $* ${NOX:-}" >> $log; chown $U:$U $log
 exec setuidgid $U flatpak run "$@" >> $log 2>&1

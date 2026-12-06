@@ -38,6 +38,11 @@ binary statis ±500 KB berisi:
   dekorasi milik aplikasi (CSD). Termasuk popup/menu, subsurface, kursor
   aplikasi, keyboard xkb, dan clipboard yang menyatu dengan clipboard Senja.
   Socket: `$XDG_RUNTIME_DIR/wayland-0`.
+- **Window manager X11** untuk Xwayland (`spk install xwayland`): aplikasi
+  lama yang hanya bisa X11 juga mendapat bingkai Senja, dock, Alt+Tab, menu
+  dan tooltip X, geser/ubah ukuran/perbesar, dan clipboard bersama. Xwayland
+  baru dinyalakan saat aplikasi X pertama dibuka (`DISPLAY=:0`) dan berjalan
+  sebagai user `senja`, bukan root.
 - Aplikasi:
   - **Terminal**: emulator xterm-256color + truecolor, scrollback, alt-screen
   - **Kode**: editor dengan syntax highlighting (C/C++, Python, JS/TS, Go,
@@ -183,7 +188,7 @@ Wayland/X11 dan OpenGL.
 ### Aplikasi grafis: Chromium, Chrome, dll. (Flatpak)
 
 ```sh
-spk install flatpak                                   # Flatpak 1.18 + remote Flathub
+spk install flatpak xwayland                          # Flatpak 1.18 + Flathub, Xwayland 24.1
 flatpak install flathub org.chromium.Chromium         # atau com.google.Chrome, dll.
 ```
 
@@ -198,6 +203,8 @@ saat berjalan. Dari terminal: `senja-app org.chromium.Chromium`, dan
   muncul sebagai **Berkas Aplikasi** di aplikasi Berkas.
 - Butuh partisi `SENJA_DATA`: runtime Flatpak berukuran 1–2 GB disimpan di
   sana (`/var/lib/flatpak`), bukan di RAM.
+- `xwayland` dibutuhkan aplikasi yang hanya mendukung X11 (banyak aplikasi
+  Electron, Java, Wine). Aplikasi Wayland seperti Chromium tidak memerlukannya.
 - Saat pertama dibuka, Chrome meminta Anda menyetujui syarat layanan Google.
 
 Membangun paket (cross-compile GCC 15 → musl, semua dari source upstream):
@@ -224,7 +231,8 @@ Windows/Linux sudah membawa disk `senja-data.qcow2` untuk ini.
 - Render masih di CPU (tanpa akselerasi 3D), tapi tampil lewat KMS + vsync.
 - Aplikasi Wayland memakai buffer memori (`wl_shm`); belum ada dmabuf/EGL,
   jadi aplikasi yang wajib OpenGL belum jalan. Chromium/Chrome tetap jalan
-  (render di CPU). Aplikasi yang hanya bisa X11 menunggu Xwayland.
+  (render di CPU). Xwayland juga tanpa akselerasi (tanpa GLX/glamor), jadi
+  aplikasi X11 yang wajib OpenGL belum jalan. Clipboard X11 hanya teks.
 - Belum ada xdg-desktop-portal: dialog buka/simpan berkas memakai dialog
   bawaan aplikasi, dan berbagi layar belum bisa.
 - NVIDIA Turing ke atas (RTX) memakai framebuffer firmware (firmware GSP

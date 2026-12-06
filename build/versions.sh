@@ -81,6 +81,20 @@ LIBFFI_VER=3.8.3
 LIBFFI_URL=https://github.com/libffi/libffi/releases/download/v${LIBFFI_VER}/libffi-${LIBFFI_VER}.tar.gz
 LIBFFI_SHA256=ec4eced49619165c5a18a66b00a0a501250e74eb1b0e7b6547c8beabf95a98e2
 
+# XCB statis untuk window manager X11 di sde (Xwayland sendiri datang lewat paket spk)
+XORGPROTO_VER=2026.1
+XORGPROTO_URL=https://www.x.org/releases/individual/proto/xorgproto-${XORGPROTO_VER}.tar.xz
+XORGPROTO_SHA256=f9bfe4a9ed8c8ab9d2a3b0d49797f046052dadd06b7a8b45dbffaffb137e8290
+XCBPROTO_VER=1.17.0
+XCBPROTO_URL=https://www.x.org/releases/individual/proto/xcb-proto-${XCBPROTO_VER}.tar.xz
+XCBPROTO_SHA256=2c1bacd2110f4799f74de6ebb714b94cf6f80fb112316b1219480fd22562148c
+LIBXAU_VER=1.0.12
+LIBXAU_URL=https://www.x.org/releases/individual/lib/libXau-${LIBXAU_VER}.tar.xz
+LIBXAU_SHA256=74d0e4dfa3d39ad8939e99bda37f5967aba528211076828464d2777d477fc0fb
+LIBXCB_VER=1.17.0
+LIBXCB_URL=https://www.x.org/releases/individual/lib/libxcb-${LIBXCB_VER}.tar.xz
+LIBXCB_SHA256=599ebf9996710fea71622e6e184f3a8ad5b43d0e5fa8c4e407123c88a59a6d55
+
 # meson baru (python murni) hanya untuk libxkbcommon (butuh meson >= 1.4; bookworm 1.0.1)
 MESON_VER=1.12.1
 MESON_URL=https://files.pythonhosted.org/packages/f9/c9/8c9983f4f3d9c4e22fd76bcf8cd053e4472aefae45fd044669b6daa34b53/meson-$MESON_VER.tar.gz

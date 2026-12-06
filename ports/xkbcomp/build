@@ -1,0 +1,10 @@
+name=xkbcomp version=1.5.0
+desc="Compiler peta keyboard XKB (dipakai Xwayland)"
+license=MIT
+url=https://www.x.org/releases/individual/app/xkbcomp-$version.tar.xz
+sha256=2ac31f26600776db6d9cd79b3fcd272263faebac7eb85fb2f33c7141b8486060
+deps="libx11 libxkbfile xkeyboard-config"
+build() {
+    meson_build
+    rm -rf "$PKG"/usr/share/man
+}

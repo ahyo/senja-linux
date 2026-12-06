@@ -62,7 +62,7 @@ static void unlink_res(struct wl_resource *r) { wl_list_remove(wl_resource_get_l
     wl_resource_for_each(r, &(list)) if (wl_resource_get_client(r) == (client))
 
 /* ======================================================= surface */
-enum { R_NONE, R_XDG, R_SUB, R_CURSOR };
+enum { R_NONE, R_XDG, R_SUB, R_CURSOR, R_XWL };   /* R_XWL: jendela X11 dari Xwayland */
 
 typedef struct WSurf WSurf;
 typedef struct XSurf XSurf;
@@ -103,7 +103,7 @@ typedef struct {
 struct XSurf {
     struct wl_resource *res, *role_res, *deco;
     WSurf *s;
-    int kind;                       /* 1 toplevel, 2 popup */
+    int kind;                       /* 1 toplevel, 2 popup, 3 jendela X11, 4 menu/tooltip X11 */
     int gx, gy, gw, gh, geo;        /* geometri jendela (logis) */
     int pgx, pgy, pgw, pgh, pgeo;
     u32 sent, acked;
@@ -117,6 +117,9 @@ struct XSurf {
     XSurf *parent;
     Pos pos;
     int pop_x, pop_y, grab;
+    /* X11 (Xwayland) */
+    struct XWin *xw;
+    int xpend;                      /* ukuran baru sudah diminta ke X, buffer belum menyusul */
 };
 
 static XSurf *grabs[16];            /* popup dengan grab (menu), dari bawah ke atas */
@@ -124,6 +127,14 @@ static int ngrab;
 
 static const AppClass APP_WAYLAND;
 static void xs_unmap(XSurf *x);
+/* Xwayland (xwm.inc) */
+static void xw_commit(XSurf *x);
+static void xw_surface_new(WSurf *s);
+static void xw_surface_gone(WSurf *s);
+static void xw_close(XSurf *x);
+static void xw_resize(XSurf *x);
+static int xw_x(struct XWin *xw);
+static int xw_y(struct XWin *xw);
 static void send_configure(XSurf *x, int force);
 
 static WSurf *focus_kb;             /* surface yang menerima keyboard */
@@ -230,12 +241,14 @@ static void app_resize(Window *w)
 {
     XSurf *x = w->data;
     if (x && x->kind == 1) send_configure(x, 0);
+    else if (x && x->kind == 3) xw_resize(x);
 }
 
 static int app_close(Window *w)
 {
     XSurf *x = w->data;
     if (!x) return 1;
+    if (x->kind >= 3) { xw_close(x); return 0; }
     if (x->kind == 1) xdg_toplevel_send_close(x->role_res);
     else if (x->kind == 2) xdg_popup_send_popup_done(x->role_res);
     wl_client_flush(wl_resource_get_client(x->res));
@@ -537,6 +550,7 @@ static void s_commit(struct wl_client *c, struct wl_resource *r)
     wl_list_for_each(ch, &s->children, link)
         if (ch->ppos) { ch->x = ch->px; ch->y = ch->py; ch->ppos = 0; }
     if (s->role == R_XDG && s->xdg) xs_commit(s->xdg);
+    else if (s->role == R_XWL && s->xdg) xw_commit(s->xdg);
     else if (s->role == R_SUB) damage_window_of(s);
     else if (s->role == R_CURSOR && s == cursor_surf) { cur_hx = s->cur_hx; cur_hy = s->cur_hy; wm_damage((Rect){ 0, 0, SCR_W, SCR_H }); }
 }
@@ -553,6 +567,7 @@ static const struct wl_surface_interface surface_impl = {
 static void surface_gone(struct wl_resource *r)
 {
     WSurf *s = wl_resource_get_user_data(r);
+    if (s->role == R_XWL) xw_surface_gone(s);
     if (s->xdg) { s->xdg->s = NULL; xs_unmap(s->xdg); }
     if (s->sub) { damage_window_of(s); wl_list_remove(&s->sub->link); wl_list_init(&s->sub->link); s->sub->s = NULL; s->sub->parent = NULL; }
     WSub *ch, *tmp;
@@ -580,6 +595,7 @@ static void comp_create_surface(struct wl_client *c, struct wl_resource *r, uint
     wl_list_init(&s->children);
     wl_list_insert(&surfaces, &s->link);
     wl_resource_set_implementation(res, &surface_impl, s, surface_gone);
+    xw_surface_new(s);
 }
 
 /* wl_region: area input/opaque diabaikan (seluruh surface dianggap aktif) */
@@ -889,9 +905,13 @@ static void offer_selection(struct wl_resource *dev)
     wl_data_device_send_selection(dev, o);
 }
 
+static void xw_clip_changed(void);
+
 void wl_clipboard_changed(void)
 {
-    if (!D || !focus_kb) return;
+    if (!D) return;
+    xw_clip_changed();              /* aplikasi X11 */
+    if (!focus_kb) return;
     struct wl_resource *r;
     FOR_CLIENT(data_devices, r, wl_resource_get_client(focus_kb->res)) offer_selection(r);
 }
@@ -1059,6 +1079,11 @@ static void update_frame(XSurf *x)
         int ox, oy;
         geo_origin(x->parent, &ox, &oy);
         fx = ox + x->pop_x * S; fy = oy + x->pop_y * S;
+    }
+    if (x->kind == 4 && x->xw) { fx = xw_x(x->xw) ; fy = xw_y(x->xw); }
+    if (x->kind == 3 && x->xpend) {         /* X belum menggambar ukuran yang diminta Senja */
+        if (gw == x->cfg_w && gh == x->cfg_h) x->xpend = 0;
+        else { if (fx != w->x || fy != w->y) wm_set_frame(w, fx, fy, w->w, w->h); return; }
     }
     /* configure terbaru belum di-ack: buffer ini masih ukuran lama (mis. sedang di-resize).
        Ukuran jendela tetap mengikuti Senja sampai klien menyusul. */
@@ -1374,6 +1399,22 @@ static void bind_decom(struct wl_client *c, void *data, uint32_t ver, uint32_t i
     if (r) wl_resource_set_implementation(r, &decom_impl, NULL, NULL);
 }
 
+#ifdef SDE_XWAYLAND
+#include "xwm.inc"
+#else
+static void xw_commit(XSurf *x) {}
+static void xw_surface_new(WSurf *s) {}
+static void xw_surface_gone(WSurf *s) {}
+static void xw_close(XSurf *x) {}
+static void xw_resize(XSurf *x) {}
+static int xw_x(struct XWin *xw) { return 0; }
+static int xw_y(struct XWin *xw) { return 0; }
+static void xw_setup(void) {}
+static void xw_tick(void) {}
+static void xw_quit(void) {}
+static void xw_clip_changed(void) {}
+#endif
+
 /* ======================================================= API untuk WM */
 /* Aplikasi Flatpak berjalan sebagai user "senja" (bukan root): beri socket kedua
    di runtime dir miliknya, /run/user/<uid>/wayland-0. */
@@ -1435,6 +1476,7 @@ int wl_init(void)
     }
     add_user_socket();
     setenv("WAYLAND_DISPLAY", sock, 1);
+    xw_setup();                     /* aplikasi X11 (bila paket xwayland terpasang) */
     /* toolkit: pakai Wayland bila ada */
     setenv("GDK_BACKEND", "wayland", 0);
     setenv("QT_QPA_PLATFORM", "wayland", 0);
@@ -1449,7 +1491,13 @@ int wl_init(void)
 
 int wl_fd(void) { return EL ? wl_event_loop_get_fd(EL) : -1; }
 void wl_dispatch(void) { if (EL) wl_event_loop_dispatch(EL, 0); }
-void wl_flush(void) { if (D) wl_display_flush_clients(D); }
+void wl_flush(void)
+{
+    if (D) wl_display_flush_clients(D);
+#ifdef SDE_XWAYLAND
+    if (XC) xcb_flush(XC);
+#endif
+}
 
 void wl_tick(void)
 {
@@ -1478,6 +1526,7 @@ void wl_tick(void)
     WSurf *s;
     wl_list_for_each(s, &surfaces, link)
         if (s->xdg && s->xdg->kind == 1 && s->xdg->win && s->xdg->configured) send_configure(s->xdg, 0);
+    xw_tick();
 }
 
 void wl_frame_done(void)
@@ -1524,6 +1573,7 @@ void wl_draw_cursor(Surface *s, int x, int y)
 void wl_quit(void)
 {
     if (!D) return;
+    xw_quit();
     wl_display_destroy_clients(D);
     wl_display_destroy(D);
     D = NULL;

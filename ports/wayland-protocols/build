@@ -1,0 +1,9 @@
+name=wayland-protocols version=1.50
+desc="Protokol tambahan Wayland (XML, hanya untuk build)"
+license=MIT
+url=https://gitlab.freedesktop.org/wayland/wayland-protocols/-/releases/$version/downloads/wayland-protocols-$version.tar.xz
+sha256=4460c20cfcf68b994a5ee206ed15fc19ad312f16c96075186e83b0e3f4aa48a5
+makedeps="wayland"
+build() {
+    meson_build -Dtests=false
+}

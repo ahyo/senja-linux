@@ -1,0 +1,17 @@
+name=wayland version=1.26.0
+desc="Library Wayland (libwayland-client/server/cursor)"
+license=MIT
+url=https://gitlab.freedesktop.org/wayland/wayland/-/releases/$version/downloads/wayland-$version.tar.xz
+sha256=64176eaa46e4969903e286f8e5ef8331affc17fdf03ac9b58381d2b23162b7a3
+deps="libffi"
+# wayland-scanner versi host, untuk paket yang membangkitkan kode protokol
+hostbuild() {
+    [ "$(cat "$NATIVE/.wayland" 2>/dev/null)" = "$version" ] && return
+    local d=$W/src/host-wayland
+    unpack "$(fetch "$url")" "$d"
+    meson_native "$d" -Dlibraries=false -Dscanner=true -Ddocumentation=false -Ddtd_validation=false -Dtests=false
+    echo "$version" > "$NATIVE/.wayland"
+}
+build() {
+    meson_build -Dscanner=false -Ddocumentation=false -Ddtd_validation=false -Dtests=false
+}

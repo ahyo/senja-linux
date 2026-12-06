@@ -92,7 +92,7 @@ Tanpa partisi SENJA_DATA, paket hilang saat Senja dimatikan.
 
 Butuh partisi SENJA_DATA (runtime Flatpak berukuran 1-2 GB).
 
-  spk install flatpak
+  spk install flatpak xwayland
   flatpak install flathub org.chromium.Chromium   (atau com.google.Chrome)
 
 Aplikasi lalu muncul di Pencarian (Alt+Spasi). Dari terminal:
@@ -102,6 +102,10 @@ Aplikasi lalu muncul di Pencarian (Alt+Spasi). Dari terminal:
 Aplikasi Flatpak berjalan sebagai user "senja" (bukan root) di dalam
 sandbox. Berkasnya ada di /home/senja (Downloads, Documents), yaitu
 "Berkas Aplikasi" di aplikasi Berkas.
+
+Paket xwayland menjalankan aplikasi lama yang hanya mendukung X11
+(banyak aplikasi Electron, Java, Wine). Aplikasi X tampil seperti
+jendela Senja biasa; clipboard (teks) menyatu dengan Senja.
 
 ## Menyimpan data secara permanen
 

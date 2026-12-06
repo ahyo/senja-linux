@@ -1,0 +1,16 @@
+name=xwayland version=24.1.15
+desc="Xwayland: menjalankan aplikasi X11 di Senja Desktop"
+license=MIT
+url=https://www.x.org/releases/individual/xserver/xwayland-$version.tar.xz
+sha256=7311b4bcda22cfc19cb99680eb1c35cfc1ea885981310639f0429fe2948c122e
+deps="wayland pixman libxfont2 libxkbfile libxcvt libxau libxshmfence libdrm libgcrypt xkbcomp xkeyboard-config"
+makedeps="xorgproto xtrans wayland-protocols libx11"
+# tanpa glamor/DRI3: Senja Desktop memakai buffer memori (wl_shm), render di CPU
+build() {
+    meson_build -Dglamor=false -Dglx=false -Ddri3=false -Ddrm=false -Dxvfb=false \
+        -Dxdmcp=false -Dxdm-auth-1=false -Dsecure-rpc=false -Dxselinux=false -Dsystemd_notify=false \
+        -Dlibdecor=false -Dxwayland_ei=false -Ddocs=false -Ddevel-docs=false -Ddocs-pdf=false \
+        -Dsha1=libgcrypt -Ddefault_font_path=built-ins \
+        -Dxkb_dir=/usr/share/X11/xkb -Dxkb_bin_dir=/usr/bin -Dxkb_output_dir=/tmp
+    rm -rf "$PKG"/usr/share/man "$PKG"/usr/lib/xorg/protocol.txt
+}

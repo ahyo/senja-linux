@@ -15,6 +15,12 @@ CFLAGS += -DSDE_WAYLAND -I$(WL)/gen -I$(WL)/dep/usr/include
 OBJ    += $(BUILD)/xdg-shell-protocol.o $(BUILD)/xdg-decoration-unstable-v1-protocol.o
 LDLIBS := $(WL)/dep/usr/lib/libwayland-server.a $(WL)/dep/usr/lib/libffi.a $(LDLIBS)
 
+# window manager X11 untuk Xwayland (XCB statis dari stage wayland)
+ifneq ($(wildcard $(WL)/dep/usr/lib/libxcb.a),)
+CFLAGS += -DSDE_XWAYLAND
+LDLIBS := $(WL)/dep/usr/lib/libxcb-composite.a $(WL)/dep/usr/lib/libxcb-xfixes.a $(WL)/dep/usr/lib/libxcb.a $(WL)/dep/usr/lib/libXau.a $(LDLIBS)
+endif
+
 $(BUILD)/%-protocol.o: $(WL)/gen/%-protocol.c | $(BUILD)
 	$(CC) $(CFLAGS) -c -o $@ $<
 endif
@@ -27,6 +33,7 @@ $(BUILD)/%.o: src/%.c src/sde.h | $(BUILD)
 	$(CC) $(CFLAGS) -c -o $@ $<
 
 $(BUILD)/font.o: CFLAGS += -Wno-unused-function
+$(BUILD)/wl.o: src/xwm.inc
 
 $(BUILD):
 	mkdir -p $@

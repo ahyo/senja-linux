@@ -137,7 +137,7 @@ fetch_sum() { # fetch_sum URL SHA256 -> path (checksum diperiksa)
 
 stage_wayland() {
     local D=$W/wl P=$W/wl/dep H=$W/wl/host G=$W/wl/gen
-    local ver="$WAYLAND_VER-$WLPROTO_VER-$XKBCOMMON_VER-$XKBCONFIG_VER-$LIBFFI_VER-$MESON_VER-1"
+    local ver="$WAYLAND_VER-$WLPROTO_VER-$XKBCOMMON_VER-$XKBCONFIG_VER-$LIBFFI_VER-$MESON_VER-$LIBXCB_VER-$LIBXAU_VER-1"
     [ "$(cat "$D/.ver" 2>/dev/null)" = "$ver" ] && return
     log "Wayland $WAYLAND_VER, wayland-protocols $WLPROTO_VER, keymap xkb ($XKBCOMMON_VER / xkeyboard-config $XKBCONFIG_VER)"
     rm -rf "$D"; mkdir -p "$P" "$H" "$G"
@@ -197,7 +197,23 @@ CROSS
     grep -q 'xkb_keymap' "$G/keymap.xkb"
     { printf 'static const char KEYMAP_US[] =\n'; sed 's/\\/\\\\/g; s/"/\\"/g; s/^/"/; s/$/\\n"/' "$G/keymap.xkb"; echo ';'; } > "$G/keymap.h"
 
-    ls -la "$P/usr/lib/libwayland-server.a" "$G/keymap.xkb"
+    # XCB statis: sde menjadi window manager untuk Xwayland
+    local xp; xp=$(unpack "$(fetch_sum "$XORGPROTO_URL" "$XORGPROTO_SHA256")" xorgproto)
+    (cd "$xp" && ./configure --prefix=/usr >/dev/null && make install DESTDIR="$P" >/dev/null)
+    local xcp; xcp=$(unpack "$(fetch_sum "$XCBPROTO_URL" "$XCBPROTO_SHA256")" xcb-proto)
+    (cd "$xcp" && ./configure --prefix=/usr PYTHON=python3 >/dev/null && make install DESTDIR="$P" >/dev/null)
+    local xcbenv="PKG_CONFIG_PATH= PKG_CONFIG_LIBDIR=$P/usr/lib/pkgconfig:$P/usr/share/pkgconfig PKG_CONFIG_SYSROOT_DIR=$P"
+    local xa; xa=$(unpack "$(fetch_sum "$LIBXAU_URL" "$LIBXAU_SHA256")" libxau)
+    (cd "$xa" && env $xcbenv CC="$MUSLCC" CFLAGS="-Os" ./configure --host=x86_64-linux-musl --prefix=/usr \
+        --disable-shared --enable-static >/dev/null && make -j"$JOBS" >/dev/null && make install DESTDIR="$P" >/dev/null)
+    local xc2; xc2=$(unpack "$(fetch_sum "$LIBXCB_URL" "$LIBXCB_SHA256")" libxcb)
+    local py; py=$(dirname "$(find "$P" -type d -name xcbgen | head -1)")
+    (cd "$xc2" && env $xcbenv CC="$MUSLCC" CFLAGS="-Os" ./configure --host=x86_64-linux-musl --prefix=/usr \
+        --disable-shared --enable-static --disable-devel-docs --without-doxygen >/dev/null \
+     && make -j"$JOBS" XCBPROTO_XCBINCLUDEDIR="$P/usr/share/xcb" XCBPROTO_XCBPYTHONDIR="$py" >/dev/null \
+     && make install DESTDIR="$P" XCBPROTO_XCBINCLUDEDIR="$P/usr/share/xcb" XCBPROTO_XCBPYTHONDIR="$py" >/dev/null)
+
+    ls -la "$P/usr/lib/libwayland-server.a" "$P/usr/lib/libxcb.a" "$G/keymap.xkb"
     echo "$ver" > "$D/.ver"
 }
 
@@ -211,6 +227,10 @@ stage_desktop() {
         "$G/xdg-shell-protocol.c" "$G/xdg-decoration-unstable-v1-protocol.c" \
         "$P/usr/lib/libwayland-client.a" "$P/usr/lib/libffi.a" -lm
     strip "$W/wl/wltest"
+    # klien uji X11 (untuk window manager Xwayland)
+    "$MUSLCC" -static -Os -Wall -I"$P/usr/include" -o "$W/wl/xtest" "$SRC/tools/xtest.c" \
+        "$P/usr/lib/libxcb.a" "$P/usr/lib/libXau.a"
+    strip "$W/wl/xtest"
 }
 
 # --------------------------------------------------------------------------

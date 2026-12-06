@@ -1,0 +1,12 @@
+name=libxfont2 version=2.0.10
+desc="Library font server X (libXfont2), font bawaan saja"
+license=MIT
+url=https://www.x.org/releases/individual/lib/libXfont2-$version.tar.xz
+sha256=cef1f4ad9cd69f439bb1ac484bdc8f9d7f8e70215b92d8ca86b96e31513e5f9c
+deps="libfontenc zlib"
+makedeps="xorgproto xtrans"
+build() {
+    ./configure $HOSTCONF --disable-static --disable-freetype --disable-fc --disable-devel-docs
+    make -j"$JOBS"
+    make install DESTDIR="$PKG"
+}
