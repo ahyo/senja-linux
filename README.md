@@ -22,9 +22,9 @@ dengan initramfs tertanam. Sistem berjalan sepenuhnya dari RAM.
 
 ## Senja Desktop
 
-Desktop menggambar langsung ke framebuffer Linux (`/dev/fb0`) dan membaca
-input lewat evdev. Tidak memakai X11, Wayland, atau toolkit apa pun. Satu
-binary statis ±300 KB berisi:
+Desktop menggambar langsung ke framebuffer Linux (`/dev/fb0`) atau KMS dan
+membaca input lewat evdev. Tidak memakai X11 atau toolkit apa pun. Satu
+binary statis ±500 KB berisi:
 
 - **Window manager + compositor**: sudut membulat, bayangan lembut, tombol
   tutup/minimalkan/perbesar, geser & ubah ukuran, minimize ke dock
@@ -32,6 +32,12 @@ binary statis ±300 KB berisi:
 - **Dock** dengan efek perbesaran, tooltip, dan indikator aplikasi berjalan
 - **Pencarian** (Alt+Spasi): aplikasi, berkas, kalkulator, jalankan perintah
 - **Pengalih jendela** Alt+Tab
+- **Compositor Wayland** (libwayland-server): aplikasi Wayland (GTK, Qt,
+  Electron, Chromium, Firefox) tampil sebagai jendela Senja biasa, ikut dock,
+  Alt+Tab, dan menu bar. Bingkai dari Senja lewat xdg-decoration, atau
+  dekorasi milik aplikasi (CSD). Termasuk popup/menu, subsurface, kursor
+  aplikasi, keyboard xkb, dan clipboard yang menyatu dengan clipboard Senja.
+  Socket: `$XDG_RUNTIME_DIR/wayland-0`.
 - Aplikasi:
   - **Terminal**: emulator xterm-256color + truecolor, scrollback, alt-screen
   - **Kode**: editor dengan syntax highlighting (C/C++, Python, JS/TS, Go,
@@ -195,6 +201,9 @@ Windows/Linux sudah membawa disk `senja-data.qcow2` untuk ini.
 ## Batasan saat ini
 
 - Render masih di CPU (tanpa akselerasi 3D), tapi tampil lewat KMS + vsync.
+- Aplikasi Wayland memakai buffer memori (`wl_shm`); belum ada dmabuf/EGL,
+  jadi aplikasi yang wajib OpenGL belum jalan. Aplikasi Wayland sendiri
+  datang lewat Flatpak (tahap berikutnya); aplikasi X11 menunggu Xwayland.
 - NVIDIA Turing ke atas (RTX) memakai framebuffer firmware (firmware GSP
   terlalu besar).
 - Wi-Fi: Broadcom (brcmfmac/wl) dan kartu yang firmware-nya tidak ada di

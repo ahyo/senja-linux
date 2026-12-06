@@ -28,6 +28,7 @@ static int nwin, next_id = 1;
 static Rect dirty;
 static volatile int running = 1;
 static int cur_x, cur_y, cur_shape, headless;
+static Window *hover_win;   /* jendela terakhir yang menerima gerak pointer (untuk event "leave") */
 
 enum {
     ACT_NONE, ACT_ABOUT, ACT_SETTINGS, ACT_MONITOR, ACT_LOGOUT, ACT_REBOOT, ACT_POWEROFF,
@@ -40,7 +41,14 @@ void wm_damage(Rect r) { dirty = rect_union(dirty, rect_isect(r, (Rect){ 0, 0, S
 void wm_damage_all(void) { dirty = (Rect){ 0, 0, SCR_W, SCR_H }; }
 
 static Rect frame_rect(Window *w) { return (Rect){ w->x, w->y, w->w, w->h }; }
-static Rect shadow_rect(Window *w) { return (Rect){ w->x - SC(32), w->y - SC(24), w->w + SC(64), w->h + SC(64) }; }
+static Rect shadow_rect(Window *w)
+{
+    if (w->bare) {   /* klien menggambar bayangannya sendiri di luar bingkai */
+        int l = MAX(w->ext[0], SC(2)), t = MAX(w->ext[1], SC(2)), r = MAX(w->ext[2], SC(2)), b = MAX(w->ext[3], SC(2));
+        return (Rect){ w->x - l, w->y - t, w->w + l + r, w->h + t + b };
+    }
+    return (Rect){ w->x - SC(32), w->y - SC(24), w->w + SC(64), w->h + SC(64) };
+}
 
 void wm_window_dirty(Window *w) { w->dirty = 1; if (!w->minimized) wm_damage(frame_rect(w)); }
 
@@ -48,16 +56,19 @@ void wm_set_title(Window *w, const char *t)
 {
     if (strcmp(w->title, t)) {
         snprintf(w->title, sizeof w->title, "%s", t);
-        wm_damage((Rect){ w->x, w->y, w->w, TB_H });
+        wm_damage((Rect){ w->x, w->y, w->w, MAX(WTB(w), 1) });
+        wm_damage((Rect){ 0, 0, SCR_W, MB_H });
     }
 }
 
 Window *wm_focused(void)
 {
     for (int i = nwin - 1; i >= 0; i--)
-        if (!wins[i]->minimized && !wins[i]->closing) return wins[i];
+        if (!wins[i]->minimized && !wins[i]->closing && !wins[i]->nofocus) return wins[i];
     return NULL;
 }
+
+static const char *win_appname(Window *w) { return w->appname[0] ? w->appname : w->app->name; }
 
 int wm_count_app(const AppClass *app)
 {
@@ -83,6 +94,7 @@ void clipboard_set(const char *t, int n)
     if (!g_clipboard) return;
     memcpy(g_clipboard, t, n);
     g_clipboard[n] = 0;
+    wl_clipboard_changed();
 }
 
 int is_cmd(const Event *e) { return (e->mods & (MOD_CTRL | MOD_SUPER)) != 0; }
@@ -178,7 +190,7 @@ void wm_set_wallpaper(int idx)
 /* ------------------------------------------------------------ jendela */
 static void apply_size(Window *w)
 {
-    surf_alloc(&w->surf, w->w, MAX(w->h - TB_H, 1));
+    surf_alloc(&w->surf, w->w, MAX(w->h - WTB(w), 1));
     if (w->app->resize) w->app->resize(w);
     w->dirty = 1;
 }
@@ -207,6 +219,50 @@ Window *wm_open(const AppClass *app, int cw, int ch)
     return w;
 }
 
+Window *wm_open_bare(const AppClass *app, int x, int y, int fw, int fh, int popup)
+{
+    if (nwin >= MAXWIN) return NULL;
+    Window *w = calloc(1, sizeof *w);
+    if (!w) return NULL;
+    w->id = next_id++;
+    w->app = app;
+    w->bare = 1;
+    w->popup = popup;
+    w->x = x; w->y = y; w->w = MAX(fw, 1); w->h = MAX(fh, 1);
+    w->min_w = SC(120);
+    w->min_h = SC(60);
+    snprintf(w->title, sizeof w->title, "%s", app->name);
+    surf_alloc(&w->surf, w->w, w->h);
+    w->dirty = 1;
+    wins[nwin++] = w;
+    wm_damage(shadow_rect(w));
+    return w;
+}
+
+void wm_set_frame(Window *w, int x, int y, int fw, int fh)
+{
+    fw = MAX(fw, 1); fh = MAX(fh, 1);
+    if (x == w->x && y == w->y && fw == w->w && fh == w->h) return;
+    wm_damage(shadow_rect(w));
+    int resized = fw != w->w || fh != w->h;
+    w->x = x; w->y = y; w->w = fw; w->h = fh;
+    if (resized) surf_alloc(&w->surf, w->w, MAX(w->h - WTB(w), 1));
+    w->dirty = 1;
+    wm_damage(shadow_rect(w));
+}
+
+void wm_get_cursor(int *x, int *y) { *x = cur_x; *y = cur_y; }
+
+void wm_raise(Window *w)
+{
+    int idx = -1;
+    for (int i = 0; i < nwin; i++) if (wins[i] == w) idx = i;
+    if (idx < 0 || idx == nwin - 1) return;
+    memmove(&wins[idx], &wins[idx + 1], (nwin - idx - 1) * sizeof *wins);
+    wins[nwin - 1] = w;
+    wm_damage(shadow_rect(w));
+}
+
 void wm_focus(Window *w)
 {
     int idx = -1;
@@ -222,6 +278,7 @@ void wm_focus(Window *w)
     wm_damage((Rect){ 0, SCR_H - dock_panel_h() * 2, SCR_W, dock_panel_h() * 2 });
 }
 
+void wm_minimize(Window *w);
 void wm_close(Window *w, int force)
 {
     if (w->closing) return;
@@ -237,6 +294,8 @@ static void reap(void)
     for (int i = 0; i < nwin; i++) {
         Window *w = wins[i];
         if (!w->closing) continue;
+        if (w == hover_win) hover_win = NULL;
+        for (int k = 0; k < nwin; k++) if (wins[k]->owner == w) wins[k]->owner = NULL;
         if (w->app->destroy) w->app->destroy(w);
         surf_free(&w->surf);
         memmove(&wins[i], &wins[i + 1], (nwin - i - 1) * sizeof *wins);
@@ -246,7 +305,7 @@ static void reap(void)
     }
 }
 
-static void minimize(Window *w)
+void wm_minimize(Window *w)
 {
     w->minimized = 1;
     wm_damage(shadow_rect(w));
@@ -254,6 +313,7 @@ static void minimize(Window *w)
     wm_damage((Rect){ 0, SCR_H - dock_panel_h() * 2, SCR_W, dock_panel_h() * 2 });
 }
 
+#define minimize wm_minimize
 static void zoom(Window *w)
 {
     wm_damage(shadow_rect(w));
@@ -270,6 +330,8 @@ static void zoom(Window *w)
     wm_damage(shadow_rect(w));
 }
 
+void wm_maximize(Window *w, int on) { if (!!on != !!w->maximized) zoom(w); }
+
 static Window *win_at(int x, int y, int margin)
 {
     for (int i = nwin - 1; i >= 0; i--) {
@@ -282,7 +344,7 @@ static Window *win_at(int x, int y, int margin)
 
 /* ------------------------------------------------------------ dock */
 typedef struct { int kind; int icon; const char *name; const AppClass *app; Window *win; } DockDef;
-enum { DK_APP, DK_SEARCH, DK_MIN };
+enum { DK_APP, DK_SEARCH, DK_MIN, DK_RUN };
 
 static const DockDef DOCK[] = {
     { DK_SEARCH, IC_SEARCH, "Pencarian", NULL, NULL },
@@ -305,14 +367,44 @@ static Rect dock_zone(void)
     return (Rect){ 0, SCR_H - h, SCR_W, h };
 }
 
+static int dock_pinned(const AppClass *a)
+{
+    for (int i = 0; i < COUNT(DOCK); i++) if (DOCK[i].app == a) return 1;
+    return 0;
+}
+
+/* ikon aplikasi tanpa gambar sendiri: ubin berwarna dengan huruf awal namanya */
+static void draw_letter_icon(Surface *dst, const char *name, int x, int y, int size)
+{
+    static const u32 pal[] = { 0x3B82F6, 0x10B981, 0xF59E0B, 0xEF4444, 0x8B5CF6, 0x14B8A6, 0xEC4899, 0x6366F1 };
+    unsigned h = 5381;
+    for (const char *p = name; *p; p++) h = h * 33 + (unsigned char)*p;
+    u32 c = pal[h % COUNT(pal)];
+    int m = size / 12;
+    u32 top = HEX(c), bot = HEX(((c >> 16 & 0xFF) * 3 / 4) << 16 | ((c >> 8 & 0xFF) * 3 / 4) << 8 | (c & 0xFF) * 3 / 4);
+    fill_rrect_vgrad(dst, x + m, y + m, size - 2 * m, size - 2 * m, size / 4, top, bot);
+    char t[2] = { name[0] >= 'a' && name[0] <= 'z' ? name[0] - 32 : name[0] ? name[0] : '?', 0 };
+    text_draw_center(dst, FONT_UI_BOLD, size / 2, (Rect){ x, y, size, size }, t, HEX(0xFFFFFF));
+}
+
 static void dock_layout(void)
 {
     int b = dock_base(), gap = SC(8), pad = dock_pad();
     nslots = 0;
     for (int i = 0; i < COUNT(DOCK); i++) slots[nslots++].def = DOCK[i];
+    /* aplikasi yang berjalan tapi tidak di-pin (mis. aplikasi Wayland): satu ikon per aplikasi */
+    int npin = nslots;
+    for (int i = 0; i < nwin && nslots < COUNT(slots); i++) {
+        Window *w = wins[i];
+        if (w->closing || w->popup || dock_pinned(w->app)) continue;
+        const char *nm = win_appname(w);
+        int dup = 0;
+        for (int k = npin; k < nslots; k++) if (slots[k].def.app == w->app && !strcmp(slots[k].def.name, nm)) dup = 1;
+        if (!dup) slots[nslots++].def = (DockDef){ DK_RUN, w->app->raw_key ? -1 : w->app->icon, nm, w->app, w };
+    }
     int napps = nslots;
     for (int i = 0; i < nwin && nslots < COUNT(slots); i++)
-        if (wins[i]->minimized && !wins[i]->closing)
+        if (wins[i]->minimized && !wins[i]->closing && !wins[i]->popup)
             slots[nslots++].def = (DockDef){ DK_MIN, -1, wins[i]->title, NULL, wins[i] };
     int sepw = nslots > napps ? SC(14) : 0;
     /* posisi dasar (tanpa perbesaran) */
@@ -369,13 +461,16 @@ static void draw_dock(void)
             int sz = s->size, tw = sz, th = sz * 3 / 4;
             if (w->w * th > w->h * tw) th = tw * w->h / w->w; else tw = th * w->w / w->h;
             int tx = s->x + (sz - tw) / 2, ty = s->y + (sz - th) / 2;
-            fill_rect(&scene, tx, ty, tw, MAX(th * TB_H / w->h, 2), T.tb);
-            blit_scaled(&scene, tx, ty + th * TB_H / w->h, tw, th - th * TB_H / w->h, &w->surf, 255);
+            int tbh = WTB(w) ? MAX(th * TB_H / w->h, 2) : 0;
+            if (tbh) fill_rect(&scene, tx, ty, tw, tbh, T.tb);
+            blit_scaled(&scene, tx, ty + tbh, tw, th - tbh, &w->surf, 255);
             stroke_rrect(&scene, tx - 1, ty - 1, tw + 2, th + 2, SC(2), ARGB(80, 0, 0, 0));
+        } else if (s->def.icon < 0) {
+            draw_letter_icon(&scene, s->def.name, s->x, s->y, s->size);
         } else {
             draw_icon(&scene, s->def.icon, s->x, s->y, s->size);
         }
-        if (s->def.kind == DK_APP && wm_count_app(s->def.app))
+        if ((s->def.kind == DK_APP && wm_count_app(s->def.app)) || s->def.kind == DK_RUN)
             fill_circle(&scene, s->x + s->size / 2.f, p.y + p.h - SC(3), SC(2), T.dark ? HEX(0xE5E5EA) : HEX(0x3A3A3C));
     }
     if (dock_hover >= 0 && dock_hover < nslots) {
@@ -428,6 +523,14 @@ static void dock_click(int i)
     DockSlot *s = &slots[i];
     if (s->def.kind == DK_SEARCH) wm_spotlight();
     else if (s->def.kind == DK_MIN) wm_focus(s->def.win);
+    else if (s->def.kind == DK_RUN) {
+        for (int k = nwin - 1; k >= 0; k--) {
+            Window *w = wins[k];
+            if (w->closing || w->popup || w->app != s->def.app || strcmp(win_appname(w), s->def.name)) continue;
+            if (wm_focused() == w && !w->minimized) minimize(w); else wm_focus(w);
+            return;
+        }
+    }
     else app_activate(s->def.app);
 }
 
@@ -606,7 +709,7 @@ static void build_menus(void)
     menu_add(m, "Matikan", NULL, ACT_POWEROFF, 0);
 
     m = &menus[nmenus++];
-    *m = (Menu){ .title = f ? f->app->name : "Senja" };
+    *m = (Menu){ .title = f ? win_appname(f) : "Senja" };
     menu_add(m, "Tentang Senja", NULL, ACT_ABOUT, 0);
     menu_add(m, NULL, NULL, 0, MI_SEP);
     menu_add(m, "Pencarian", "Alt+Spasi", ACT_SPOTLIGHT, 0);
@@ -632,7 +735,7 @@ static void build_menus(void)
     menu_add(m, "Tutup Jendela", "Super+W", ACT_CLOSE_WIN, f ? 0 : MI_DISABLED);
     if (nwin) menu_add(m, NULL, NULL, 0, MI_SEP);
     for (int i = 0; i < nwin && m->n < COUNT(m->items); i++)
-        if (!wins[i]->closing)
+        if (!wins[i]->closing && !wins[i]->popup)
             menu_add(m, wins[i]->title, NULL, ACT_WIN_BASE + i, wins[i] == f ? MI_CHECKED : 0);
 
     m = &menus[nmenus++];
@@ -1066,7 +1169,7 @@ static Window *switch_list(int i)
 {
     int k = 0;
     for (int j = nwin - 1; j >= 0; j--) {
-        if (wins[j]->closing) continue;
+        if (wins[j]->closing || wins[j]->popup) continue;
         if (k++ == i) return wins[j];
     }
     return NULL;
@@ -1075,7 +1178,7 @@ static Window *switch_list(int i)
 static int switch_count(void)
 {
     int n = 0;
-    for (int i = 0; i < nwin; i++) if (!wins[i]->closing) n++;
+    for (int i = 0; i < nwin; i++) if (!wins[i]->closing && !wins[i]->popup) n++;
     return n;
 }
 
@@ -1104,7 +1207,8 @@ static void draw_switcher(void)
         Window *w = switch_list(i);
         int cx = x + i * cell;
         if (i == SW.sel) fill_rrect(&scene, cx + SC(8), b.y + SC(14), cell - SC(16), cell - SC(10), SC(12), T.dark ? ARGB(70, 255, 255, 255) : ARGB(40, 0, 0, 0));
-        draw_icon(&scene, icon_of(w->app), cx + (cell - SC(72)) / 2, b.y + SC(24), SC(72));
+        if (w->app->raw_key) draw_letter_icon(&scene, win_appname(w), cx + (cell - SC(72)) / 2, b.y + SC(24), SC(72));
+        else draw_icon(&scene, icon_of(w->app), cx + (cell - SC(72)) / 2, b.y + SC(24), SC(72));
         if (i == SW.sel)
             text_draw_fit(&scene, FONT_UI, SC(12), cx + SC(6), b.y + SC(116), SC(20), cell - SC(12), w->title, T.text);
     }
@@ -1128,11 +1232,15 @@ static const char *CUR_HAND_BM[] = {
 
 static Rect cursor_rect(void)
 {
-    return (Rect){ cur_x - SC(8), cur_y - SC(8), SC(24), SC(28) };
+    Rect r = { cur_x - SC(8), cur_y - SC(8), SC(24), SC(28) }, c;
+    if (wl_cursor(&c)) r = rect_union(r, c);
+    return r;
 }
 
 static void draw_cursor(void)
 {
+    Rect wc;
+    if (wl_cursor(&wc)) { wl_draw_cursor(&scene, cur_x, cur_y); return; }   /* kursor dari aplikasi Wayland */
     const char **bm = CUR_ARROW_BM;
     int n = COUNT(CUR_ARROW_BM), ox = 0, oy = 0;
     if (cur_shape == CUR_TEXT) { bm = CUR_TEXT_BM; n = COUNT(CUR_TEXT_BM); ox = 3; oy = 7; }
@@ -1166,6 +1274,7 @@ static void draw_window(Window *w, int active)
 {
     Rect fr = frame_rect(w);
     if (rect_empty(rect_isect(shadow_rect(w), gfx_get_clip()))) return;
+    if (w->bare && w->app->paint) { w->app->paint(w, &scene); return; }   /* dekorasi milik klien */
     draw_shadow_off(&scene, w->x, w->y, w->w, w->h, WIN_R, active ? SC(30) : SC(20), active ? 85 : 50, SC(8));
     draw_shadow(&scene, w->x, w->y, w->w, w->h, WIN_R, SC(3), 40);
     u32 tb = w->tb_color ? w->tb_color : (active ? T.tb : T.tb_inactive);
@@ -1216,9 +1325,10 @@ static void render(void)
     if (rect_empty(d)) return;
     gfx_clip(d);
     blit(&scene, d.x, d.y, &wall, d.x, d.y, d.w, d.h);
-    Window *f = wm_focused();
+    Window *f = wm_focused(), *fo = f;
+    while (fo && fo->owner) fo = fo->owner;
     for (int i = 0; i < nwin; i++)
-        if (!wins[i]->minimized && !wins[i]->closing) draw_window(wins[i], wins[i] == f);
+        if (!wins[i]->minimized && !wins[i]->closing) draw_window(wins[i], wins[i] == f || wins[i] == fo);
     draw_dock();
     draw_menubar();
     draw_menu();
@@ -1227,6 +1337,7 @@ static void render(void)
     draw_osd();
     draw_cursor();
     if (!headless) fb_present(&scene, d);
+    wl_frame_done();
 }
 
 /* ------------------------------------------------------------ aksi */
@@ -1248,7 +1359,13 @@ static void do_action(int act)
     case ACT_MINIMIZE: if (f) minimize(f); break;
     case ACT_ZOOM: if (f) zoom(f); break;
     case ACT_QUIT_APP:
-        if (f) { const AppClass *a = f->app; for (int i = 0; i < nwin; i++) if (wins[i]->app == a) wm_close(wins[i], 0); }
+        if (f) {
+            const AppClass *a = f->app;
+            char nm[48];
+            snprintf(nm, sizeof nm, "%s", win_appname(f));
+            for (int i = nwin - 1; i >= 0; i--)
+                if (i < nwin && wins[i]->app == a && !strcmp(win_appname(wins[i]), nm)) wm_close(wins[i], 0);
+        }
         break;
     case ACT_LOGOUT: wm_quit(); break;
     case ACT_REBOOT: sync(); spawn_detached("reboot"); break;
@@ -1285,9 +1402,29 @@ static struct { int mode; Window *w; int ox, oy, edges; Rect start; int sx, sy; 
 static long last_click_t;
 static int last_click_x, last_click_y, click_count;
 
+void wm_begin_move(Window *w)
+{
+    if (DR.mode != DR_CONTENT || DR.w != w || w->maximized) return;   /* hanya selama tombol ditekan */
+    DR = (typeof(DR)){ DR_MOVE, w, cur_x - w->x, cur_y - w->y };
+}
+
+void wm_begin_resize(Window *w, int edges)
+{
+    if (DR.mode != DR_CONTENT || DR.w != w || w->maximized || !edges) return;
+    DR = (typeof(DR)){ DR_RESIZE, w, 0, 0, edges, frame_rect(w), cur_x, cur_y };
+}
+
+static void set_hover(Window *w)
+{
+    if (w == hover_win) return;
+    for (int i = 0; i < nwin; i++)
+        if (wins[i] == hover_win && !hover_win->closing && hover_win->app->leave) hover_win->app->leave(hover_win);
+    hover_win = w;
+}
+
 static int resize_edges(Window *w, int x, int y)
 {
-    if (w->maximized) return 0;
+    if (w->maximized || w->bare) return 0;      /* jendela bare: klien sendiri yang meminta resize */
     int m = SC(5), e = 0;
     if (x < w->x + m) e |= 1;
     if (x >= w->x + w->w - m) e |= 2;
@@ -1335,10 +1472,10 @@ static void handle_motion(Event *e)
     }
     if (DR.mode == DR_CONTENT) {
         Window *w = DR.w;
-        if (w->app->mouse) w->app->mouse(w, e, e->x - w->x, e->y - w->y - TB_H);
+        if (w->app->mouse) w->app->mouse(w, e, e->x - w->x, e->y - w->y - WTB(w));
         return;
     }
-    if (SP.open || SW.on) { set_cursor(CUR_ARROW); return; }
+    if (SP.open || SW.on) { set_hover(NULL); set_cursor(CUR_ARROW); return; }
 
     /* menu: hover */
     if (menu_open >= 0) {
@@ -1349,6 +1486,7 @@ static void handle_motion(Event *e)
             int h = menu_item_at(menu_open, e->x, e->y);
             if (h != menu_hover) { menu_hover = h; wm_damage(menu_box(menu_open)); }
         }
+        set_hover(NULL);
         set_cursor(CUR_ARROW);
         return;
     }
@@ -1363,17 +1501,24 @@ static void handle_motion(Event *e)
     }
 
     /* lampu jendela & kursor */
-    Window *w = win_at(e->x, e->y, SC(4));
+    Window *w = e->y >= MB_H ? win_at(e->x, e->y, SC(4)) : NULL;
     int lh = -1, shape = CUR_ARROW;
+    Window *hv = NULL;
     if (w && !in_dock) {
-        int lx = e->x - w->x, ly = e->y - w->y;
-        if (lx >= SC(10) && lx < SC(72) && ly >= 0 && ly < TB_H) lh = w->id;
+        int lx = e->x - w->x, ly = e->y - w->y, tb = WTB(w);
+        if (tb && lx >= SC(10) && lx < SC(72) && ly >= 0 && ly < tb) lh = w->id;
         int ed = resize_edges(w, e->x, e->y);
         if (ed && w == wm_focused()) shape = CUR_RESIZE;
-        else if (ly >= TB_H && w->app->cursor && w == wm_focused())
-            shape = w->app->cursor(w, e->x - w->x, e->y - w->y - TB_H);
-        if (w == wm_focused() && ly >= TB_H && w->app->mouse) w->app->mouse(w, e, e->x - w->x, e->y - w->y - TB_H);
+        else if (ly >= tb && w->app->cursor && w == wm_focused())
+            shape = w->app->cursor(w, e->x - w->x, e->y - w->y - tb);
+        /* aplikasi Wayland menerima gerak pointer walau tidak fokus (efek hover) */
+        if (!ed && ly >= tb && w->app->mouse && (w == wm_focused() || w->app->leave)) {
+            if (w->app->leave) hv = w;
+            set_hover(hv);
+            w->app->mouse(w, e, e->x - w->x, e->y - w->y - tb);
+        }
     }
+    set_hover(hv);
     if (lh != light_hover_win) {
         Window *old = NULL;
         for (int i = 0; i < nwin; i++) if (wins[i]->id == light_hover_win) old = wins[i];
@@ -1386,6 +1531,7 @@ static void handle_motion(Event *e)
 
 static void handle_down(Event *e)
 {
+    if (DR.mode == DR_NONE && wl_press(e->x, e->y)) return;   /* klik di luar menu popup: tutup menu */
     long t = now_ms();
     if (t - last_click_t < 400 && abs(e->x - last_click_x) < SC(5) && abs(e->y - last_click_y) < SC(5)) click_count++;
     else click_count = 1;
@@ -1435,7 +1581,7 @@ static void handle_down(Event *e)
         DR = (typeof(DR)){ DR_RESIZE, w, 0, 0, ed, frame_rect(w), e->x, e->y };
         return;
     }
-    if (ly < TB_H) {
+    if (ly < WTB(w)) {
         if (e->button != 1) return;
         for (int i = 0; i < 3; i++) {
             float cx = SC(20) + i * SC(20), cy = TB_H / 2.f;
@@ -1449,20 +1595,23 @@ static void handle_down(Event *e)
         return;
     }
     DR = (typeof(DR)){ DR_CONTENT, w };
-    if (w->app->mouse) w->app->mouse(w, e, lx, ly - TB_H);
+    if (w->app->mouse) w->app->mouse(w, e, lx, ly - WTB(w));
 }
 
 static void handle_up(Event *e)
 {
     if (DR.mode == DR_CONTENT && DR.w && !DR.w->closing && DR.w->app->mouse)
-        DR.w->app->mouse(DR.w, e, e->x - DR.w->x, e->y - DR.w->y - TB_H);
+        DR.w->app->mouse(DR.w, e, e->x - DR.w->x, e->y - DR.w->y - WTB(DR.w));
     DR.mode = DR_NONE;
     DR.w = NULL;
 }
 
 static void handle_key(Event *e)
 {
+    Window *rk = wm_focused();
+    if (!(rk && rk->app->raw_key && !SP.open && menu_open < 0 && !SW.on)) rk = NULL;
     if (e->type == E_KEYUP) {
+        if (rk) rk->app->raw_key(rk, e);
         if (SW.on && (e->key == KEY_LEFTALT || e->key == KEY_RIGHTALT || e->key == KEY_LEFTMETA || e->key == KEY_RIGHTMETA)) {
             Window *w = switch_list(SW.sel);
             wm_damage(rect_inflate(switch_box(), SC(40)));
@@ -1480,8 +1629,10 @@ static void handle_key(Event *e)
     }
     int m = e->mods;
     if (e->key == KEY_LEFTSHIFT || e->key == KEY_RIGHTSHIFT || e->key == KEY_LEFTCTRL || e->key == KEY_RIGHTCTRL ||
-        e->key == KEY_LEFTALT || e->key == KEY_RIGHTALT || e->key == KEY_LEFTMETA || e->key == KEY_RIGHTMETA)
+        e->key == KEY_LEFTALT || e->key == KEY_RIGHTALT || e->key == KEY_LEFTMETA || e->key == KEY_RIGHTMETA) {
+        if (rk && !e->repeat) rk->app->raw_key(rk, e);
         return;
+    }
     if ((m & MOD_CTRL) && (m & MOD_ALT) && e->key == KEY_BACKSPACE) { wm_quit(); return; }
     if (e->key == KEY_TAB && (m & (MOD_ALT | MOD_SUPER))) {
         int n = switch_count();
@@ -1524,6 +1675,7 @@ static void handle_key(Event *e)
         case KEY_UP: if (f) zoom(f); return;
         }
     }
+    if (rk) { if (!e->repeat) rk->app->raw_key(rk, e); return; }   /* klien mengulang tombol sendiri */
     if (e->key == KEY_F10 && !m) { build_menus(); menu_show(1); return; }
     if (f && f->app->key) f->app->key(f, e);
 }
@@ -1533,7 +1685,7 @@ static void handle_scroll(Event *e)
     if (SP.open || menu_open >= 0) return;
     if (e->y < MB_H && rect_has(status_vol, e->x, e->y)) { volume_change(e->dy > 0 ? 4 : -4, 0); return; }
     Window *w = win_at(e->x, e->y, 0);
-    if (w && e->y >= w->y + TB_H && w->app->mouse) w->app->mouse(w, e, e->x - w->x, e->y - w->y - TB_H);
+    if (w && e->y >= w->y + WTB(w) && w->app->mouse) w->app->mouse(w, e, e->x - w->x, e->y - w->y - WTB(w));
 }
 
 /* ------------------------------------------------------------ widget bersama */
@@ -1689,6 +1841,7 @@ int main(int argc, char **argv)
     if (!headless) splash(95);
     render_wallpaper(&wall, CFG.wallpaper);
     if (!headless) input_init(SCR_W, SCR_H);
+    if (!headless && !getenv("SDE_NO_WAYLAND")) wl_init();      /* aplikasi luar (GTK/Qt/Chrome) */
     input_cursor(&cur_x, &cur_y);
     if (headless) { cur_x = SCR_W * 2 / 3; cur_y = SCR_H / 2; }
     wm_damage_all();
@@ -1737,6 +1890,9 @@ int main(int argc, char **argv)
             int fd = w->app->pollfd ? w->app->pollfd(w) : -1;
             if (fd >= 0 && !w->closing) { pfd[n] = (struct pollfd){ fd, POLLIN, 0 }; pw[n++] = w; }
         }
+        int wfd = wl_fd();
+        if (wfd >= 0) { pfd[n] = (struct pollfd){ wfd, POLLIN, 0 }; pw[n++] = NULL; }
+        wl_flush();
         int dfd = fb_pollfd(), dslot = -1;
         if (dfd >= 0) { dslot = n; pfd[n] = (struct pollfd){ dfd, POLLIN, 0 }; pw[n++] = NULL; }
         int timeout = 1000 - (int)(now_ms() % 1000) + 5;
@@ -1760,6 +1916,7 @@ int main(int argc, char **argv)
         for (int i = 0; i < n; i++)
             if (pw[i] && (pfd[i].revents & (POLLIN | POLLHUP | POLLERR)) && !pw[i]->closing && pw[i]->app->readable)
                 pw[i]->app->readable(pw[i]);
+        wl_dispatch();
 
         time_t now = time(NULL);
         if (now != last_sec) {
@@ -1772,10 +1929,13 @@ int main(int argc, char **argv)
                 wm_damage((Rect){ SCR_W / 2, 0, SCR_W / 2, MB_H });
             }
             while (waitpid(-1, NULL, WNOHANG) > 0) {}
+            wl_frame_done();            /* jendela tersembunyi tetap mendapat frame (pelan) */
         }
         if (OSD.until && now_ms() >= OSD.until) { OSD.until = 0; wm_damage(rect_inflate(osd_box(), SC(40))); }
+        wl_tick();
         render();
     }
+    wl_quit();
     for (int i = 0; i < nwin; i++) if (wins[i]->app->destroy) wins[i]->app->destroy(wins[i]);
     input_release();
     fb_close();

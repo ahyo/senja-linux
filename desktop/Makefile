@@ -9,6 +9,16 @@ LDLIBS  += -lm -lutil
 SRC  := $(wildcard src/*.c)
 OBJ  := $(SRC:src/%.c=$(BUILD)/%.o)
 
+# Wayland (WL = keluaran stage wayland: dep/ + gen/). Tanpa WL, sde dibangun tanpa compositor.
+ifneq ($(WL),)
+CFLAGS += -DSDE_WAYLAND -I$(WL)/gen -I$(WL)/dep/usr/include
+OBJ    += $(BUILD)/xdg-shell-protocol.o $(BUILD)/xdg-decoration-unstable-v1-protocol.o
+LDLIBS := $(WL)/dep/usr/lib/libwayland-server.a $(WL)/dep/usr/lib/libffi.a $(LDLIBS)
+
+$(BUILD)/%-protocol.o: $(WL)/gen/%-protocol.c | $(BUILD)
+	$(CC) $(CFLAGS) -c -o $@ $<
+endif
+
 $(BUILD)/sde: $(OBJ)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 	@ls -la $@

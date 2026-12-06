@@ -89,6 +89,7 @@ typedef struct {
     int button;    /* 1 kiri, 2 tengah, 3 kanan */
     int dy, dx;    /* scroll */
     int clicks;    /* 2 = klik ganda */
+    int repeat;    /* tombol ditahan (auto-repeat dari kernel) */
 } Event;
 
 void input_init(int w, int h);
@@ -98,6 +99,7 @@ void input_rescan(void);
 void input_release(void);
 void input_cursor(int *x, int *y);
 void input_warp(int x, int y);
+int  input_capslock(void);
 
 /* ------------------------------------------------------------------ fb */
 int  fb_open(int *w, int *h);
@@ -142,6 +144,10 @@ typedef struct AppClass {
     int  (*menus)(Window *w, Menu *out, int max);
     void (*action)(Window *w, int act);
     int  (*cursor)(Window *w, int x, int y);
+    /* untuk jendela aplikasi luar (Wayland) */
+    void (*paint)(Window *w, Surface *dst);  /* gambar sendiri ke layar (jendela bare: alpha, bayangan klien) */
+    void (*raw_key)(Window *w, Event *e);    /* semua tombol: tekan, lepas, modifier */
+    void (*leave)(Window *w);                /* pointer keluar dari jendela */
 } AppClass;
 
 struct Window {
@@ -158,7 +164,14 @@ struct Window {
     u32 tb_color;          /* warna title bar (0 = tema) */
     int tb_dark;           /* teks title bar putih */
     int closing;
+    int bare;              /* tanpa title bar & bingkai Senja (klien menggambar dekorasinya sendiri) */
+    int popup;             /* menu/tooltip: tidak di dock, Alt+Tab, atau menu Jendela */
+    int nofocus;           /* tidak pernah menerima fokus keyboard (tooltip) */
+    int ext[4];            /* gambar klien di luar bingkai: kiri, atas, kanan, bawah (bayangan) */
+    char appname[48];      /* nama di menu bar (kosong = app->name) */
+    struct Window *owner;  /* popup: jendela pemiliknya (tetap tampak aktif) */
 };
+#define WTB(w) ((w)->bare ? 0 : TB_H)
 
 /* metrik UI (diskalakan untuk layar HiDPI) */
 extern int S;
@@ -204,11 +217,32 @@ void    wm_set_wallpaper(int idx);
 void    wm_spotlight(void);
 void    wm_quit(void);
 int     wm_count_app(const AppClass *app);
+Window *wm_open_bare(const AppClass *app, int x, int y, int w, int h, int popup);
+void    wm_set_frame(Window *w, int x, int y, int fw, int fh);   /* tanpa memanggil app->resize */
+void    wm_begin_move(Window *w);
+void    wm_begin_resize(Window *w, int edges);                   /* 1 kiri, 2 kanan, 4 bawah, 8 atas */
+void    wm_minimize(Window *w);
+void    wm_maximize(Window *w, int on);
+void    wm_get_cursor(int *x, int *y);
+void    wm_raise(Window *w);                                       /* naikkan tanpa mengubah fokus app lain */
 void    clipboard_set(const char *t, int n);
 long    now_ms(void);
 void    open_path(const char *path);     /* buka berkas di aplikasi yang sesuai */
 void    spawn_detached(const char *cmd);
 enum { CUR_ARROW, CUR_TEXT, CUR_HAND, CUR_RESIZE };
+
+/* wl.c: compositor Wayland (aplikasi luar: GTK, Qt, Electron, Chrome) */
+int  wl_init(void);
+int  wl_fd(void);
+void wl_dispatch(void);
+void wl_flush(void);
+void wl_tick(void);                       /* sinkron fokus, sebelum render */
+void wl_frame_done(void);                 /* setelah frame tampil */
+int  wl_press(int x, int y);              /* klik di mana saja: tutup popup; 1 = klik dipakai */
+void wl_clipboard_changed(void);
+int  wl_cursor(Rect *r);                  /* klien memakai kursor sendiri: kotaknya */
+void wl_draw_cursor(Surface *s, int x, int y);
+void wl_quit(void);
 
 /* ikon */
 enum { IC_FILES, IC_TERMINAL, IC_CODE, IC_MONITOR, IC_SETTINGS, IC_SEARCH, IC_ABOUT, IC_COUNT };

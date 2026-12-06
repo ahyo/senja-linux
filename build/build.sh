@@ -125,9 +125,92 @@ stage_fonts() {
 }
 
 # --------------------------------------------------------------------------
+# --------------------------------------------------------------------------
+# Wayland: sde menjadi compositor. libwayland-server + libffi statis (musl),
+# kode protokol xdg, dan peta keyboard xkb (di-generate dengan alat host).
+# Klien uji (wltest) ikut dibangun dengan libwayland-client.
+fetch_sum() { # fetch_sum URL SHA256 -> path (checksum diperiksa)
+    local f; f=$(fetch "$1")
+    echo "$2  $f" | sha256sum -c --quiet - >&2 || { echo "checksum salah: $f" >&2; exit 1; }
+    echo "$f"
+}
+
+stage_wayland() {
+    local D=$W/wl P=$W/wl/dep H=$W/wl/host G=$W/wl/gen
+    local ver="$WAYLAND_VER-$WLPROTO_VER-$XKBCOMMON_VER-$XKBCONFIG_VER-$LIBFFI_VER-$MESON_VER-1"
+    [ "$(cat "$D/.ver" 2>/dev/null)" = "$ver" ] && return
+    log "Wayland $WAYLAND_VER, wayland-protocols $WLPROTO_VER, keymap xkb ($XKBCOMMON_VER / xkeyboard-config $XKBCONFIG_VER)"
+    rm -rf "$D"; mkdir -p "$P" "$H" "$G"
+
+    local f; f=$(unpack "$(fetch_sum "$LIBFFI_URL" "$LIBFFI_SHA256")" wl-libffi)
+    (cd "$f" && CC="$MUSLCC" CFLAGS="-Os" ./configure --host=x86_64-linux-musl --prefix=/usr --libdir=/usr/lib \
+        --disable-shared --enable-static --disable-docs --disable-multi-os-directory >/dev/null \
+     && make -j"$JOBS" >/dev/null && make install DESTDIR="$P" >/dev/null)
+
+    # wayland-scanner untuk host, lalu library statis untuk musl
+    local w; w=$(unpack "$(fetch_sum "$WAYLAND_URL" "$WAYLAND_SHA256")" wayland)
+    (cd "$w" && meson setup build-host --prefix="$H" --libdir=lib -Dlibraries=false -Dscanner=true \
+        -Ddocumentation=false -Ddtd_validation=false -Dtests=false >/dev/null && ninja -C build-host install >/dev/null)
+    cat > "$D/cross.txt" <<CROSS
+[binaries]
+c = '$MUSLCC'
+ar = 'ar'
+strip = 'strip'
+pkgconfig = 'pkg-config'
+[properties]
+sys_root = '$P'
+pkg_config_libdir = '$P/usr/lib/pkgconfig'
+[host_machine]
+system = 'linux'
+cpu_family = 'x86_64'
+cpu = 'x86_64'
+endian = 'little'
+CROSS
+    (cd "$w" && meson setup build-musl --cross-file "$D/cross.txt" --prefix=/usr --libdir=lib \
+        -Ddefault_library=static -Dscanner=false -Dlibraries=true -Ddocumentation=false -Dtests=false \
+        -Dbuild.pkg_config_path="$H/lib/pkgconfig:$H/share/pkgconfig" >/dev/null \
+     && ninja -C build-musl >/dev/null && DESTDIR="$P" ninja -C build-musl install >/dev/null)
+
+    # kode protokol (server untuk sde, client untuk klien uji)
+    local pr; pr=$(unpack "$(fetch_sum "$WLPROTO_URL" "$WLPROTO_SHA256")" wayland-protocols)
+    local x n
+    for x in "$w/protocol/wayland.xml" "$pr/stable/xdg-shell/xdg-shell.xml" \
+             "$pr/unstable/xdg-decoration/xdg-decoration-unstable-v1.xml"; do
+        n=$(basename "$x" .xml)
+        [ "$n" = wayland ] || "$H/bin/wayland-scanner" private-code "$x" "$G/$n-protocol.c"
+        "$H/bin/wayland-scanner" server-header "$x" "$G/$n-server-protocol.h"
+        "$H/bin/wayland-scanner" client-header "$x" "$G/$n-client-protocol.h"
+    done
+
+    # peta keyboard (layout us) untuk klien: dibuat sekali di sini, dikirim sde lewat memfd
+    local xc; xc=$(unpack "$(fetch_sum "$XKBCONFIG_URL" "$XKBCONFIG_SHA256")" xkeyboard-config)
+    (cd "$xc" && meson setup build --prefix="$H" -Dxorg-rules-symlinks=false -Dnls=false >/dev/null \
+     && ninja -C build install >/dev/null)
+    local ms; ms=$(unpack "$(fetch_sum "$MESON_URL" "$MESON_SHA256")" meson-new)
+    local xk; xk=$(unpack "$(fetch_sum "$XKBCOMMON_URL" "$XKBCOMMON_SHA256")" xkbcommon)
+    (cd "$xk" && python3 "$ms/meson.py" setup build --prefix="$H" --libdir=lib -Denable-x11=false -Denable-wayland=false \
+        -Denable-xkbregistry=false -Denable-docs=false -Denable-tools=true -Denable-bash-completion=false \
+        -Dxkb-config-root="$H/share/xkeyboard-config-2" -Dx-locale-root="$H/share/X11/locale" >/dev/null \
+     && ninja -C build xkbcli-compile-keymap >/dev/null)
+    local root="$H/share/xkeyboard-config-2"; [ -d "$root" ] || root="$H/share/X11/xkb"
+    "$xk/build/xkbcli-compile-keymap" --include "$root" --format 1 --rules evdev --model pc105 --layout us > "$G/keymap.xkb"
+    grep -q 'xkb_keymap' "$G/keymap.xkb"
+    { printf 'static const char KEYMAP_US[] =\n'; sed 's/\\/\\\\/g; s/"/\\"/g; s/^/"/; s/$/\\n"/' "$G/keymap.xkb"; echo ';'; } > "$G/keymap.h"
+
+    ls -la "$P/usr/lib/libwayland-server.a" "$G/keymap.xkb"
+    echo "$ver" > "$D/.ver"
+}
+
 stage_desktop() {
+    stage_wayland
     log "Senja Desktop (sde)"
-    make -C "$SRC/desktop" CC="$MUSLCC" BUILD="$W/sde" -j"$JOBS"
+    make -C "$SRC/desktop" CC="$MUSLCC" BUILD="$W/sde" WL="$W/wl" -j"$JOBS"
+    # klien uji Wayland (tidak masuk rootfs; untuk pengujian compositor)
+    local G=$W/wl/gen P=$W/wl/dep
+    "$MUSLCC" -static -Os -Wall -I"$G" -I"$P/usr/include" -o "$W/wl/wltest" "$SRC/tools/wltest.c" \
+        "$G/xdg-shell-protocol.c" "$G/xdg-decoration-unstable-v1-protocol.c" \
+        "$P/usr/lib/libwayland-client.a" "$P/usr/lib/libffi.a" -lm
+    strip "$W/wl/wltest"
 }
 
 # --------------------------------------------------------------------------
@@ -427,6 +510,7 @@ run_stage() {
         desktop)  stage_desktop ;;
         tools)    stage_tools ;;
         wifi)     stage_wifi ;;
+        wayland)  stage_wayland ;;
         devtools) stage_devtools ;;
         rootfs)   stage_rootfs ;;
         kernel)   stage_kernel ;;

@@ -62,3 +62,26 @@ IW_VER=6.17
 IW_URL=https://www.kernel.org/pub/software/network/iw/iw-${IW_VER}.tar.xz
 WIFI_OPENSSL_VER=3.5.10
 WIFI_OPENSSL_URL=https://github.com/openssl/openssl/releases/download/openssl-${WIFI_OPENSSL_VER}/openssl-${WIFI_OPENSSL_VER}.tar.gz
+
+# Wayland untuk Senja Desktop (compositor): libwayland-server statis + protokol xdg,
+# peta keyboard xkb di-generate dari libxkbcommon + xkeyboard-config (alat host saja)
+WAYLAND_VER=1.26.0
+WAYLAND_URL=https://gitlab.freedesktop.org/wayland/wayland/-/releases/${WAYLAND_VER}/downloads/wayland-${WAYLAND_VER}.tar.xz
+WAYLAND_SHA256=64176eaa46e4969903e286f8e5ef8331affc17fdf03ac9b58381d2b23162b7a3
+WLPROTO_VER=1.50
+WLPROTO_URL=https://gitlab.freedesktop.org/wayland/wayland-protocols/-/releases/${WLPROTO_VER}/downloads/wayland-protocols-${WLPROTO_VER}.tar.xz
+WLPROTO_SHA256=4460c20cfcf68b994a5ee206ed15fc19ad312f16c96075186e83b0e3f4aa48a5
+XKBCOMMON_VER=1.13.2
+XKBCOMMON_URL=https://github.com/xkbcommon/libxkbcommon/archive/refs/tags/xkbcommon-${XKBCOMMON_VER}.tar.gz
+XKBCOMMON_SHA256=acc4d5f7c3cbba5f9f8d08d8bdbeede84ecede46792f47929aa9321873385528
+XKBCONFIG_VER=2.48
+XKBCONFIG_URL=https://www.x.org/releases/individual/data/xkeyboard-config/xkeyboard-config-${XKBCONFIG_VER}.tar.xz
+XKBCONFIG_SHA256=b77041324f0109f77161ee43743fe04baa485866af8460d31e476ad3f7648fd5
+LIBFFI_VER=3.8.3
+LIBFFI_URL=https://github.com/libffi/libffi/releases/download/v${LIBFFI_VER}/libffi-${LIBFFI_VER}.tar.gz
+LIBFFI_SHA256=ec4eced49619165c5a18a66b00a0a501250e74eb1b0e7b6547c8beabf95a98e2
+
+# meson baru (python murni) hanya untuk libxkbcommon (butuh meson >= 1.4; bookworm 1.0.1)
+MESON_VER=1.12.1
+MESON_URL=https://files.pythonhosted.org/packages/f9/c9/8c9983f4f3d9c4e22fd76bcf8cd053e4472aefae45fd044669b6daa34b53/meson-$MESON_VER.tar.gz
+MESON_SHA256=ab0a6ca09f8ef70c564c8241fb5a23957886a0b53fb58412b5e07eaf07dba743

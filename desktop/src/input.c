@@ -166,7 +166,7 @@ static void key_event(Event *out, int *n, int max, int code, int value)
     }
     if (bit) {
         if (value) mods |= bit; else mods &= ~bit;
-        Event e = { .type = value ? E_KEY : E_KEYUP, .key = code, .mods = mods ? mods : 0 };
+        Event e = { .type = value ? E_KEY : E_KEYUP, .key = code, .mods = mods ? mods : 0, .repeat = value == 2 };
         push(out, n, max, e);
         return;
     }
@@ -177,9 +177,9 @@ static void key_event(Event *out, int *n, int max, int code, int value)
         push(out, n, max, e);
         return;
     }
-    if (code == KEY_CAPSLOCK && value == 1) { caps = !caps; return; }
+    if (code == KEY_CAPSLOCK && value == 1) caps = !caps;  /* tetap diteruskan (untuk aplikasi Wayland) */
     if (code >= BTN_MISC && code < KEY_OK) return;      /* tombol mouse/joystick lain */
-    Event e = { .type = value ? E_KEY : E_KEYUP, .key = code, .mods = mods };
+    Event e = { .type = value ? E_KEY : E_KEYUP, .key = code, .mods = mods, .repeat = value == 2 };
     if (value && code <= KEY_MAX) {
         const char *lo = KEYS_LO[code], *hi = KEYS_HI[code];
         if (lo) {
@@ -314,3 +314,5 @@ int input_read(Event *out, int max)
     }
     return n;
 }
+
+int input_capslock(void) { return caps; }
