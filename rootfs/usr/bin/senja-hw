@@ -47,6 +47,30 @@ for c in /sys/class/drm/card[0-9]; do
 done
 [ -e /sys/class/graphics/fb0 ] && echo "  fb0        $(rd /sys/class/graphics/fb0/name) $(rd /sys/class/graphics/fb0/virtual_size | tr , x)"
 
+echo; echo "${B}Audio${N}"
+if [ -r /proc/asound/cards ] && grep -q '^ *[0-9]' /proc/asound/cards; then
+    awk '/^ *[0-9]+ \[/ { n = $1; sub(/^[^:]*: */, ""); printf "  kartu %s   %s\n", n, $0 }' /proc/asound/cards
+    echo "  $(senja-audio 2>/dev/null)"
+else
+    echo "  ${D}tidak ada kartu suara${N}"
+fi
+
+echo; echo "${B}Wi-Fi${N}"
+wl=0
+for i in /sys/class/net/*; do
+    [ -d "$i/wireless" ] || continue
+    wl=1
+    echo "  ${i##*/}  ${D}driver:${N} $(drv "$i/device")"
+done
+[ $wl = 1 ] && echo "  $(senja-wifi 2>/dev/null)"
+for p in /sys/bus/pci/devices/*; do
+    case "$(rd "$p/class")" in 0x0280*) ;; *) continue ;; esac
+    [ -e "$p/driver" ] || echo "  ${Y}kartu Wi-Fi tanpa driver:${N} $(vendor "$(rd "$p/vendor")") $(rd "$p/device" | sed 's/0x//')"
+done
+[ $wl = 0 ] && ! ls /sys/bus/pci/devices/*/class 2>/dev/null | xargs grep -l '^0x0280' >/dev/null 2>&1 && echo "  ${D}tidak ada kartu Wi-Fi${N}"
+fw=$(dmesg 2>/dev/null | grep -iE 'firmware.*(failed|error)|Direct firmware load' | tail -3)
+[ -n "$fw" ] && { echo "  ${Y}firmware bermasalah:${N}"; echo "$fw" | sed 's/^/    /'; }
+
 echo; echo "${B}Paket driver${N}"
 if mountpoint -q /mnt/drivers 2>/dev/null; then
     echo "  ${G}terpasang${N} dari $(sed -n 's/^media: //p' /run/senja-hw.log)"

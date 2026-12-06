@@ -30,6 +30,10 @@ MICROPY_URL=https://github.com/micropython/micropython/releases/download/v${MICR
 # Firmware GPU (hanya berkas yang diminta driver yang ikut, lihat stage_drivers)
 FIRMWARE_TAG=20261124
 FIRMWARE_GIT=https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git
+# regulatory.db (aturan frekuensi Wi-Fi per negara) tidak ada di linux-firmware
+REGDB_VER=2026.09.03
+REGDB_URL=https://mirrors.edge.kernel.org/pub/software/network/wireless-regdb/wireless-regdb-${REGDB_VER}.tar.xz
+REGDB_SHA256=b22e0901227b820cd1c280abe681a15b773a5103a5e10dc442e94ebb34cbf58d
 
 # QEMU untuk paket portable Windows (build resmi Stefan Weil, GPLv2)
 QEMU_WIN_URL=https://qemu.weilnetz.de/w64/qemu-w64-setup-20261202.exe
@@ -47,3 +51,14 @@ GCC_URL=https://ftp.gnu.org/gnu/gcc/gcc-${GCC_VER}/gcc-${GCC_VER}.tar.xz
 # ed25519 (TweetNaCl, public domain) untuk verifikasi tanda tangan repo spk
 TWEETNACL_URL=https://tweetnacl.cr.yp.to/20140427/tweetnacl.c
 TWEETNACL_H_URL=https://tweetnacl.cr.yp.to/20140427/tweetnacl.h
+
+# Wi-Fi (di ISO dasar: harus bisa tersambung sebelum memasang paket apa pun)
+LIBNL_VER=3.12.0
+LIBNL_URL=https://github.com/thom311/libnl/releases/download/libnl3_12_0/libnl-${LIBNL_VER}.tar.gz
+WPA_VER=2.12.1
+WPA_URL=https://w1.fi/releases/wpa_supplicant-${WPA_VER}.tar.gz
+HOSTAPD_URL=https://w1.fi/releases/hostapd-${WPA_VER}.tar.gz   # hanya untuk uji (mac80211_hwsim)
+IW_VER=6.17
+IW_URL=https://www.kernel.org/pub/software/network/iw/iw-${IW_VER}.tar.xz
+WIFI_OPENSSL_VER=3.5.10
+WIFI_OPENSSL_URL=https://github.com/openssl/openssl/releases/download/openssl-${WIFI_OPENSSL_VER}/openssl-${WIFI_OPENSSL_VER}.tar.gz

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Senja Linux - skrip build utama (dijalankan di dalam container build host).
 #
-#   build.sh [stage...]      stage: fetch musl busybox fonts desktop tools devtools
+#   build.sh [stage...]      stage: fetch musl busybox fonts desktop tools wifi devtools
 #                                   rootfs kernel drivers iso all clean
 #
 # Setiap stage punya "stamp" sehingga build ulang hanya mengerjakan yang perlu.
@@ -56,6 +56,11 @@ stage_fetch() {
     fetch "$FONT_MONO_URL" mono-font.ttf >/dev/null
     fetch "$TWEETNACL_URL" >/dev/null
     fetch "$TWEETNACL_H_URL" >/dev/null
+    fetch "$LIBNL_URL" >/dev/null
+    fetch "$WPA_URL" >/dev/null
+    fetch "$IW_URL" >/dev/null
+    fetch "$WIFI_OPENSSL_URL" >/dev/null
+    fetch "$REGDB_URL" >/dev/null
 }
 
 # --------------------------------------------------------------------------
@@ -133,7 +138,71 @@ stage_tools() {
     cp "$(fetch "$TWEETNACL_URL")" "$(fetch "$TWEETNACL_H_URL")" "$t/"
     "$MUSLCC" -static -Os -Wall -I"$t" -o "$t/spk-verify" "$SRC/tools/spk-verify.c" "$t/tweetnacl.c"
     strip "$t/spk-verify"
-    ls -la "$t/spk-verify"
+    "$MUSLCC" -static -Os -Wall -o "$t/senja-audio" "$SRC/tools/senja-audio.c" -lm
+    strip "$t/senja-audio"
+    ls -la "$t/spk-verify" "$t/senja-audio"
+}
+
+# --------------------------------------------------------------------------
+# Wi-Fi: wpa_supplicant (WPA2/WPA3/enterprise) + wpa_cli + iw, statis dengan musl.
+# libnl dan OpenSSL (libcrypto/libssl statis) hanya dipakai saat build.
+stage_wifi() {
+    local D=$W/wifi P=$W/wifi/dep
+    [ -x "$D/usr/sbin/wpa_supplicant" ] && [ "$(cat "$D/.ver" 2>/dev/null)" = "$WPA_VER-$LIBNL_VER-$IW_VER" ] && return
+    log "Wi-Fi: libnl $LIBNL_VER, OpenSSL $WIFI_OPENSSL_VER, wpa_supplicant $WPA_VER, iw $IW_VER"
+    rm -rf "$D" "$W/wifi-dep"; mkdir -p "$P" "$D/usr/sbin"
+    local CF="-Os -ffunction-sections -fdata-sections" LF="-static -Wl,--gc-sections"
+
+    local l; l=$(unpack "$(fetch "$LIBNL_URL")" libnl)
+    (cd "$l" && CC="$MUSLCC" CFLAGS="$CF" ./configure --prefix=/usr --disable-shared --enable-static \
+        --disable-cli --disable-debug >/dev/null && make -j"$JOBS" >/dev/null && make install DESTDIR="$P" >/dev/null)
+
+    local o; o=$(unpack "$(fetch "$WIFI_OPENSSL_URL")" wifi-openssl)
+    (cd "$o" && CC="$MUSLCC" ./Configure linux-x86_64 --prefix=/usr --libdir=lib no-shared no-tests no-docs \
+        no-engine no-module no-dso no-async no-afalgeng no-apps no-ssl3 no-weak-ssl-ciphers \
+        no-quic no-cms no-ts no-srp no-ct no-comp no-sm2 no-sm3 no-sm4 no-idea \
+        no-camellia no-seed no-aria no-whirlpool no-rc2 no-rc5 no-bf no-cast no-mdc2 no-siphash \
+        no-dtls no-psk no-ec2m no-gost no-cmp no-ui-console no-docs $CF >/dev/null \
+     && make -j"$JOBS" build_libs >/dev/null && make install_dev DESTDIR="$P" >/dev/null)
+
+    local w; w=$(unpack "$(fetch "$WPA_URL")" wpa_supplicant)
+    cat > "$w/wpa_supplicant/.config" <<'CFG'
+CONFIG_DRIVER_NL80211=y
+CONFIG_LIBNL32=y
+CONFIG_CTRL_IFACE=y
+CONFIG_BACKEND=file
+CONFIG_TLS=openssl
+CONFIG_SAE=y
+CONFIG_OWE=y
+CONFIG_IEEE80211R=y
+CONFIG_IEEE8021X_EAPOL=y
+CONFIG_EAP_MD5=y
+CONFIG_EAP_MSCHAPV2=y
+CONFIG_EAP_TLS=y
+CONFIG_EAP_PEAP=y
+CONFIG_EAP_TTLS=y
+CONFIG_EAP_GTC=y
+CONFIG_EAP_PWD=y
+CONFIG_WPA_CLI_EDIT=y
+CONFIG_ELOOP_EPOLL=y
+CONFIG_DEBUG_FILE=y
+CONFIG_NO_RANDOM_POOL=y
+CONFIG_GETRANDOM=y
+CFG
+    make -C "$w/wpa_supplicant" -j"$JOBS" CC="$MUSLCC" LIBNL_INC="$P/usr/include/libnl3" \
+        EXTRA_CFLAGS="$CF -I$P/usr/include" LDFLAGS="$LF -L$P/usr/lib" \
+        LIBS="-lssl -lcrypto -lnl-genl-3 -lnl-3 -lpthread -lm" wpa_supplicant wpa_cli >/dev/null
+    install -m755 "$w"/wpa_supplicant/{wpa_supplicant,wpa_cli} "$D/usr/sbin/"
+
+    local i; i=$(unpack "$(fetch "$IW_URL")" iw)
+    make -C "$i" -j"$JOBS" CC="$MUSLCC" CFLAGS="$CF -I$P/usr/include/libnl3 -DCONFIG_LIBNL30" \
+        LDFLAGS="$LF -L$P/usr/lib" NLLIBNAME=libnl-3.0 NL3xFOUND=Y \
+        LIBS="-lnl-genl-3 -lnl-3" PKG_CONFIG=false >/dev/null
+    install -m755 "$i/iw" "$D/usr/sbin/iw"
+    strip "$D"/usr/sbin/*
+    echo "$WPA_VER-$LIBNL_VER-$IW_VER" > "$D/.ver"
+    cp -a "$P" "$W/wifi-dep"                  # untuk membangun hostapd uji
+    ls -la "$D/usr/sbin"
 }
 
 # --------------------------------------------------------------------------
@@ -212,6 +281,7 @@ EOF
     # desktop + font
     install -Dm755 "$W/sde/sde" usr/bin/sde
     install -Dm755 "$W/tools/spk-verify" usr/bin/spk-verify
+    install -Dm755 "$W/tools/senja-audio" usr/bin/senja-audio
     [ -s etc/spk/senja.pub ] || { echo "rootfs/etc/spk/senja.pub kosong: jalankan 'ports.sh keygen'" >&2; exit 1; }
     mkdir -p usr/share/fonts/senja
     cp "$W"/fonts/*.ttf usr/share/fonts/senja/
@@ -281,7 +351,8 @@ EOF
 # Paket driver: modul GPU + firmware yang dibutuhkannya, dalam satu squashfs.
 # Di ISO "lengkap" berada di /senja/drivers.sqfs dan dipasang saat boot.
 stage_drivers() {
-    log "Paket driver GPU (modul + firmware)"
+    stage_wifi                                  # wpa_supplicant & iw ikut paket driver
+    log "Paket driver: GPU, audio, Wi-Fi (modul + firmware + alat Wi-Fi)"
     local k=$W/src/linux P=$W/drvpack kver
     kver=$(make -s -C "$k" kernelrelease)
     rm -rf "$P"; mkdir -p "$P/root/modules"
@@ -289,10 +360,21 @@ stage_drivers() {
     mv "$(find "$P/inst" -maxdepth 3 -type d -name "$kver" | head -1)" "$P/root/modules/$kver"
     rm -rf "$P/inst" "$P/root/modules/$kver"/{build,source}
     test -s "$P/root/modules/$kver/modules.alias"
-    find "$P/root/modules" -name '*.ko' -exec modinfo -F firmware {} + | sort -u > "$P/fw.list"
+    {   find "$P/root/modules" -name '*.ko' -exec modinfo -F firmware {} +
+        # driver yang tidak mendaftarkan MODULE_FIRMWARE
+        printf '%s\n' 'ath12k/WCN7850/hw2.0/*'
+    } | sort -u > "$P/fw.list"
     python3 "$SRC/build/pick-firmware.py" "$W/src/linux-firmware" "$FIRMWARE_TAG" "$FIRMWARE_GIT" \
         "$P/fw.list" "$P/root/firmware"
+    local r; r=$(fetch "$REGDB_URL")
+    echo "$REGDB_SHA256  $r" | sha256sum -c --quiet || { echo "checksum wireless-regdb salah" >&2; exit 1; }
+    tar -xJf "$r" -C "$P/root/firmware" --strip-components=1 --wildcards '*/regulatory.db' '*/regulatory.db.p7s'
+    tar -xJOf "$r" --wildcards '*/LICENSE' > "$P/root/firmware/LICENSE.wireless-regdb"
+    echo "  regulatory.db: wireless-regdb $REGDB_VER"
     echo "  modul: $(find "$P/root/modules" -name '*.ko' | wc -l) berkas, $(du -sh "$P/root/modules" | cut -f1)"
+    # alat Wi-Fi hanya berguna bila ada driver Wi-Fi: tidak menambah ukuran ISO mini
+    mkdir -p "$P/root/bin"
+    cp "$W"/wifi/usr/sbin/* "$P/root/bin/"
     rm -f "$W/drivers.sqfs"
     mksquashfs "$P/root" "$W/drivers.sqfs" -comp xz -b 1M -noappend -all-root -quiet
     ls -la "$W/drivers.sqfs"
@@ -344,12 +426,13 @@ run_stage() {
         fonts)    stage_fonts ;;
         desktop)  stage_desktop ;;
         tools)    stage_tools ;;
+        wifi)     stage_wifi ;;
         devtools) stage_devtools ;;
         rootfs)   stage_rootfs ;;
         kernel)   stage_kernel ;;
         drivers)  stage_drivers ;;
         iso)      stage_iso ;;
-        all)      for s in fetch musl busybox fonts desktop tools devtools rootfs kernel drivers iso; do run_stage $s; done ;;
+        all)      for s in fetch musl busybox fonts desktop tools wifi devtools rootfs kernel drivers iso; do run_stage $s; done ;;
         clean)    rm -rf "${W:?}/rootfs" "${W:?}/sde" "${W:?}/iso" "${W:?}/src" "${W:?}/.stamps" "${OUT:?}"/*.iso ;;
         *) echo "stage tidak dikenal: $1" >&2; exit 1 ;;
     esac

@@ -12,7 +12,7 @@
 #define BITS(n) (((n) + 63) / 64)
 #define TEST(bits, b) ((bits[(b) / 64] >> ((b) % 64)) & 1)
 
-enum { D_KBD = 1, D_REL = 2, D_ABS = 4, D_PAD = 8 };
+enum { D_KBD = 1, D_REL = 2, D_ABS = 4, D_PAD = 8, D_MEDIA = 16 };
 
 typedef struct {
     int fd;
@@ -84,6 +84,10 @@ static void open_dev(const char *path)
     Dev d = { .fd = fd };
     snprintf(d.path, sizeof d.path, "%s", path);
     if (TEST(ev, EV_KEY) && TEST(key, KEY_A) && TEST(key, KEY_ENTER)) d.kind |= D_KBD;
+    /* tombol volume/kecerahan laptop sering datang dari perangkat terpisah
+     * (Video Bus, Intel HID, Asus/Dell WMI hotkeys, ...) */
+    else if (TEST(ev, EV_KEY) && (TEST(key, KEY_VOLUMEUP) || TEST(key, KEY_MUTE) || TEST(key, KEY_BRIGHTNESSUP)))
+        d.kind |= D_MEDIA;
     if (TEST(ev, EV_REL) && TEST(rel, REL_X) && TEST(rel, REL_Y)) d.kind |= D_REL;
     if (TEST(ev, EV_ABS) && TEST(abs_, ABS_X) && TEST(abs_, ABS_Y)) {
         struct input_absinfo ax, ay;
@@ -99,8 +103,9 @@ static void open_dev(const char *path)
     if (!d.kind) { close(fd); return; }
     ioctl(fd, EVIOCGRAB, 1);       /* input hanya untuk desktop, bukan konsol */
     devs[ndev++] = d;
-    fprintf(stderr, "sde: input %s (%s%s%s%s)\n", path, d.kind & D_KBD ? "kbd " : "",
-            d.kind & D_REL ? "mouse " : "", d.kind & D_ABS ? "tablet " : "", d.kind & D_PAD ? "touchpad" : "");
+    fprintf(stderr, "sde: input %s (%s%s%s%s%s)\n", path, d.kind & D_KBD ? "kbd " : "",
+            d.kind & D_REL ? "mouse " : "", d.kind & D_ABS ? "tablet " : "", d.kind & D_PAD ? "touchpad" : "",
+            d.kind & D_MEDIA ? "media" : "");
 }
 
 void input_rescan(void)

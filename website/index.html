@@ -203,7 +203,7 @@ footer .wrap{display:flex;gap:24px;justify-content:space-between;flex-wrap:wrap}
       <div class="card"><div class="ic" style="background:rgba(255,176,102,.16)">&gt;_</div><h3>Real terminal</h3><p>xterm-256color and truecolor emulation with scrollback, alternate screen, mouse selection, copy and paste, and font zoom. Good enough for <code>vi</code>, <code>top</code> and anything with colours.</p></div>
       <div class="card"><div class="ic" style="background:rgba(240,99,122,.16)">C</div><h3>Compilers included</h3><p>TinyCC with musl libc compiles C in milliseconds. You also get GNU make, Lua 5.4 and MicroPython, all available as soon as the system boots.</p></div>
       <div class="card"><div class="ic" style="background:rgba(80,200,160,.16)">⌕</div><h3>Spotlight-style search</h3><p><kbd>Alt</kbd>+<kbd>Space</kbd> finds apps and files, does arithmetic, and runs shell commands. <kbd>Alt</kbd>+<kbd>Tab</kbd> switches between windows.</p></div>
-      <div class="card"><div class="ic" style="background:rgba(100,160,255,.16)">◐</div><h3>Native GPU drivers, tear-free</h3><p>Intel, AMD and older NVIDIA cards are detected at boot and their drivers load automatically. The desktop runs at your screen's native resolution, synced to vsync, and scales up on HiDPI screens. Light and dark themes included.</p></div>
+      <div class="card"><div class="ic" style="background:rgba(100,160,255,.16)">◐</div><h3>Native drivers, tear-free</h3><p>Graphics (Intel, AMD, older NVIDIA), sound and Wi-Fi are detected at boot and their drivers load automatically. The desktop runs at your screen's native resolution, synced to vsync, and scales up on HiDPI screens. Light and dark themes included.</p></div>
       <div class="card"><div class="ic" style="background:rgba(255,255,255,.08)">⚡</div><h3>Runs entirely in RAM</h3><p>Kernel and root filesystem live in one file, so the whole system loads into memory and every app opens instantly. You can keep your files on a USB partition labelled <code>SENJA_DATA</code>.</p></div>
     </div>
   </div>
@@ -254,11 +254,11 @@ footer .wrap{display:flex;gap:24px;justify-content:space-between;flex-wrap:wrap}
       <div class="card">
         <h3><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/></svg>ISO image</h3>
         <ol>
-          <li><b>Full</b> (47 MB): for real PCs and laptops. Includes Intel, AMD and NVIDIA GPU drivers with their firmware.</li>
+          <li><b>Full</b> (77 MB): for real PCs and laptops. Includes GPU, sound and Wi-Fi drivers with their firmware.</li>
           <li><b>Mini</b> (15 MB): for virtual machines.</li>
           <li>Both boot on BIOS and UEFI. Write to USB with Rufus, balenaEtcher or <code>dd</code>.</li>
         </ol>
-        <a class="btn btn-ghost" href="downloads/senja-linux-0.1-x86_64.iso">Full ISO · 47 MB</a>
+        <a class="btn btn-ghost" href="downloads/senja-linux-0.1-x86_64.iso">Full ISO · 77 MB</a>
         <a class="btn btn-ghost" style="margin-top:10px" href="downloads/senja-linux-0.1-x86_64-mini.iso">Mini ISO · 15 MB</a>
       </div>
     </div>
@@ -341,7 +341,7 @@ e23b8c88222a4717245f96d3b36dfe7522cf40cde71db83ee02df6d484484a51  senja-linux-0.
       <table>
         <thead><tr><th>Component</th><th>What Senja uses</th></tr></thead>
         <tbody>
-          <tr><td>Kernel</td><td>Linux 6.18 LTS with a custom minimal config. The root filesystem is embedded as an initramfs, and only real-GPU drivers are loadable modules (in the driver pack). One file boots via BIOS (ISOLINUX) or UEFI (EFI stub).</td></tr>
+          <tr><td>Kernel</td><td>Linux 6.18 LTS with a custom minimal config. The root filesystem is embedded as an initramfs, and drivers for real hardware (GPU, sound, Wi-Fi) are loadable modules in the driver pack. One file boots via BIOS (ISOLINUX) or UEFI (EFI stub).</td></tr>
           <tr><td>C library</td><td>musl 1.2.6</td></tr>
           <tr><td>Userland</td><td>BusyBox 1.37, statically linked (shell, coreutils, networking, <code>vi</code>, …)</td></tr>
           <tr><td>Desktop</td><td>Senja Desktop: window manager, compositor, terminal, editor, file manager, activity monitor and settings in one ~300&nbsp;KB static binary. It uses the Linux framebuffer and evdev directly.</td></tr>
@@ -349,8 +349,10 @@ e23b8c88222a4717245f96d3b36dfe7522cf40cde71db83ee02df6d484484a51  senja-linux-0.
           <tr><td>Fonts</td><td>Inter and JetBrains Mono (SIL OFL), subset to keep them small</td></tr>
           <tr><td>Graphics</td><td>DRM/KMS with page flipping on vsync. Native drivers for Intel (i915, xe), AMD (amdgpu, radeon) and NVIDIA up to GTX 10-series (nouveau) are loaded automatically by PCI ID from a compressed driver pack that holds only the firmware those drivers need. VM drivers (bochs, virtio-gpu, VMware) are built in, and the firmware framebuffer is the fallback.</td></tr>
           <tr><td>Packages</td><td><code>spk</code>: signed (ed25519) repository of squashfs packages, cross-compiled from upstream sources with GCC 15 for musl. Packages are mounted read-only and linked into the system.</td></tr>
+          <tr><td>Sound</td><td>ALSA in the kernel: Intel HD Audio with Realtek, Conexant, Cirrus, IDT, VIA and HDMI codecs, plus USB audio. Volume keys, mute and the speaker icon work out of the box. <code>senja-audio</code> sets the volume from the terminal, and <code>spk install alsa-utils</code> adds alsamixer and aplay.</td></tr>
+          <tr><td>Wi-Fi</td><td>Intel (iwlwifi), Realtek (rtw88, rtw89, rtlwifi, rtl8xxxu), MediaTek (mt76) and Qualcomm Atheros (ath9k to ath12k) cards, PCIe and USB. wpa_supplicant 2.12 supports WPA2, WPA3 and enterprise networks. Click the network icon in the top bar or run <code>senja-wifi</code>. Saved networks reconnect at boot.</td></tr>
           <tr><td>Hardware info</td><td>Run <code>senja-hw</code> to see the detected hardware and the driver each device uses.</td></tr>
-          <tr><td>Networking</td><td>Wired Ethernet (Intel, Realtek, virtio) and USB tethering from a phone, set up by DHCP at boot</td></tr>
+          <tr><td>Networking</td><td>Wired Ethernet (Intel, Realtek, virtio), Wi-Fi and USB tethering from a phone, set up by DHCP at boot</td></tr>
         </tbody>
       </table>
     </div>
@@ -387,7 +389,7 @@ e23b8c88222a4717245f96d3b36dfe7522cf40cde71db83ee02df6d484484a51  senja-linux-0.
     <details><summary>Will my files be saved?</summary><p>By default Senja is a live system, so changes are gone after you shut it down. To keep your home folder, create a partition (ext4, FAT or exFAT) labelled <code>SENJA_DATA</code>, for example on the same USB stick. Senja mounts it as <code>/root</code> automatically at every boot and keeps installed packages there too. The portable bundles already include such a disk (<code>senja-data.qcow2</code>).</p></details>
     <details><summary>Which graphics cards are supported?</summary><p>The full ISO detects Intel (HD/UHD/Iris/Arc), AMD Radeon and NVIDIA cards up to the GTX 10-series at boot and loads their native drivers. The desktop then runs at your monitor's native resolution and is synced to vsync, so there is no tearing. NVIDIA RTX cards (Turing and newer) need firmware that is too large to include, so they use the firmware framebuffer instead, which still works but runs at the resolution the firmware picked. Drawing is still done on the CPU; there is no 3D acceleration yet.</p></details>
     <details><summary>The screen goes black after the boot logo. What now?</summary><p>That means a GPU driver didn't work with your card. Reboot, type <code>safe</code> at the <code>boot:</code> prompt and press Enter. Senja then skips the native drivers and uses the firmware framebuffer. The <code>boot:</code> prompt appears when booting in BIOS/CSM mode. If you use UEFI and the screen is black, use the mini ISO, which has no native GPU drivers. Please email the output of <code>senja-hw</code> so the card can be fixed.</p></details>
-    <details><summary>Does it support Wi-Fi or sound?</summary><p>Not in 0.1. Wi-Fi needs extra firmware, so use a cable or USB tethering from your phone for now. Both are planned and will use the same driver pack mechanism as the GPU drivers.</p></details>
+    <details><summary>Does it support Wi-Fi or sound?</summary><p>Yes, with the full ISO. Wi-Fi works with most Intel, Realtek, MediaTek and Qualcomm Atheros cards, including WPA3. Click the network icon in the top bar to pick a network, or run <code>senja-wifi connect "Network name"</code>. Broadcom cards are not supported yet, so use a cable or USB tethering from your phone there. Sound works on Intel HD Audio and USB audio devices, and the volume keys work. On recent Intel laptops the speakers and headphones usually work, but the built-in digital microphone does not yet, because that needs the SOF driver. Run <code>senja-hw</code> to see what was detected.</p></details>
     <details><summary>Is the "python" command real Python?</summary><p>It is MicroPython 1.29, a compact implementation of Python 3. It covers most of the language and is good for learning and scripting, but it can't run packages from PyPI that depend on CPython. For full CPython 3.15 with pip, run <code>spk install python</code> and use <code>python3</code>.</p></details>
     <details><summary>Is there a password?</summary><p>No. Senja boots straight into the desktop as <code>root</code>. It is meant as a personal live system for coding, not a multi-user server.</p></details>
     <details><summary>What about licenses?</summary><p>The Senja desktop and build scripts are MIT licensed. Upstream components keep their own licenses: Linux and BusyBox (GPLv2), musl (MIT), TinyCC (LGPL), GNU make (GPLv3), Lua and MicroPython (MIT), fonts (SIL OFL), and QEMU in the portable bundles (GPLv2). GPU firmware in the full ISO comes from linux-firmware and is redistributed under its own licenses, which are included next to the files. The exact upstream sources for this release are in <a href="downloads/upstream/">downloads/upstream/</a>.</p></details>

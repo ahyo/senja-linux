@@ -95,7 +95,7 @@ partisi itu. Versi portable sudah membawa disk senja-data.qcow2.
 ## Hardware & kartu grafis
 
 ISO lengkap membawa paket driver (/senja/drivers.sqfs) berisi driver
-GPU Intel (i915, xe), AMD (amdgpu, radeon) dan NVIDIA lama (nouveau,
+suara, Wi-Fi, dan GPU Intel (i915, xe), AMD (amdgpu, radeon) dan NVIDIA lama (nouveau,
 sampai seri GTX 10xx) beserta firmware-nya. Saat boot, Senja memindai
 perangkat PCI dan memuat driver yang cocok secara otomatis. Desktop lalu
 memakai DRM/KMS: resolusi native monitor dan gambar mengikuti vsync
@@ -110,7 +110,32 @@ Bila layar hitam setelah logo, boot ulang dengan mode aman:
 
 GPU NVIDIA seri RTX (Turing ke atas) tetap memakai framebuffer firmware.
 
+## Suara
+
+Kartu suara (Intel HD Audio, USB audio) dinyalakan otomatis saat boot
+dengan volume 70%. Tombol volume/mute di keyboard langsung bekerja.
+Ikon speaker di bar atas: klik = bisu, scroll = ubah volume.
+
+  senja-audio               kartu & volume
+  senja-audio 50            atur volume (juga +5, -5)
+  senja-audio mute|unmute   bisu / nyalakan
+  senja-audio test          bunyikan nada uji
+  spk install alsa-utils    alsamixer, aplay, amixer
+
 ## Jaringan
 
 Kartu jaringan kabel dan USB tethering dari ponsel otomatis
 mendapat IP lewat DHCP saat boot.
+
+Wi-Fi (Intel, Realtek, MediaTek, Qualcomm Atheros; ISO lengkap):
+klik ikon jaringan di bar atas untuk memilih jaringan, atau
+
+  senja-wifi                status
+  senja-wifi scan           daftar jaringan di sekitar
+  senja-wifi connect "Nama" sambungkan (WPA2/WPA3/terbuka)
+  senja-wifi list           jaringan tersimpan
+  senja-wifi forget "Nama"  lupakan jaringan
+  senja-wifi off            putuskan
+
+Jaringan tersimpan tersambung lagi otomatis saat boot (simpan di
+partisi SENJA_DATA agar tidak hilang). Kartu Broadcom belum didukung.

@@ -75,7 +75,7 @@ make            # hasil: out/senja-0.1-x86_64.iso (+ -mini.iso)
 make run        # coba di QEMU (BIOS)
 make run-uefi   # coba di QEMU (UEFI)
 make desktop    # build ulang desktop + ISO saja (cepat)
-make drivers    # build ulang modul GPU + firmware + ISO
+make drivers    # build ulang modul GPU/audio/Wi-Fi + firmware + ISO
 ```
 
 Untuk menulis ke flashdisk:
@@ -96,8 +96,11 @@ ataupun UEFI.
 | `senja-0.1-x86_64.iso` | sistem + paket driver `/senja/drivers.sqfs` | PC & laptop |
 | `senja-0.1-x86_64-mini.iso` | sistem saja | VM & paket portable |
 
-Paket driver berisi modul kernel GPU (i915, xe, amdgpu, radeon, nouveau)
-dan **hanya** firmware yang diminta modul itu (diambil dari tag
+Paket driver berisi modul kernel GPU (i915, xe, amdgpu, radeon, nouveau),
+audio (HDA Intel + codec Realtek/Conexant/Cirrus/HDMI, USB audio), dan Wi-Fi
+(Intel iwlwifi, Realtek rtw88/rtw89/rtlwifi/rtl8xxxu, MediaTek mt76,
+Qualcomm ath9k/10k/11k/12k, Ralink rt2800usb), dan **hanya** firmware yang
+diminta modul itu (diambil dari tag
 linux-firmware di `build/versions.sh`, lihat `build/pick-firmware.py`).
 Saat boot `rcS` mencari media Senja, memasang paket itu, lalu memuat driver
 untuk setiap perangkat PCI/USB yang belum punya driver (`senja-modload`).
@@ -105,6 +108,35 @@ Senja Desktop kemudian memakai DRM/KMS dengan page flip + vsync; bila tidak
 ada DRM, kembali ke `/dev/fb0`.
 
 `senja-hw` menampilkan hardware dan driver yang dipakai.
+
+### Suara
+
+Saat boot `senja-audio init` memilih kartu suara utama (analog, bukan HDMI),
+menyalakan keluarannya, dan mengatur volume 70%. Tombol volume/mute di
+keyboard dan ikon speaker di bar atas (klik = bisu, scroll = volume) bekerja
+langsung tanpa alsa-lib.
+
+```sh
+senja-audio            # kartu + volume
+senja-audio 50         # atau +5 / -5 / mute / unmute
+senja-audio test       # nada uji
+spk install alsa-utils # alsamixer, aplay, amixer
+```
+
+### Wi-Fi
+
+`wpa_supplicant` (WPA2, WPA3/SAE, OWE, enterprise PEAP/TTLS) dan `iw`
+ada di paket driver ISO lengkap. Klik ikon jaringan di bar atas, atau dari terminal:
+
+```sh
+senja-wifi             # status
+senja-wifi scan
+senja-wifi connect "Nama Wi-Fi"     # ditanya sandinya
+senja-wifi list | forget NAMA | off
+```
+
+Jaringan yang tersimpan (di `~/.config/senja/wifi.conf`, ikut tersimpan di
+`SENJA_DATA`) tersambung otomatis saat boot.
 
 ## Paket (spk)
 
@@ -149,8 +181,11 @@ Windows/Linux sudah membawa disk `senja-data.qcow2` untuk ini.
 - Render masih di CPU (tanpa akselerasi 3D), tapi tampil lewat KMS + vsync.
 - NVIDIA Turing ke atas (RTX) memakai framebuffer firmware (firmware GSP
   terlalu besar).
-- Wi-Fi belum didukung (butuh firmware). Gunakan kabel atau USB tethering.
-- Belum ada suara.
+- Wi-Fi: Broadcom (brcmfmac/wl) dan kartu yang firmware-nya tidak ada di
+  linux-firmware belum didukung. Gunakan kabel atau USB tethering.
+- Suara: driver SOF belum ada. Di laptop Intel baru speaker/headphone
+  biasanya tetap jalan lewat HDA, tapi mikrofon digital tidak; laptop yang
+  codec-nya hanya lewat SoundWire belum bersuara. Bluetooth belum ada.
 - Python bawaan ISO adalah MicroPython; CPython lengkap lewat `spk install python`.
 - Belum ada browser grafis di dalam Senja. Untuk web dev, buka server dev
   (port 3000/5173/8080 diteruskan oleh paket portable) dari browser host.

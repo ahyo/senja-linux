@@ -1,0 +1,267 @@
+#!/bin/sh
+# senja-wifi - sambung ke Wi-Fi (memakai wpa_supplicant)
+#
+#   senja-wifi                     status
+#   senja-wifi menu                pilih jaringan secara interaktif
+#   senja-wifi scan                daftar jaringan di sekitar
+#   senja-wifi connect SSID [PASS] sambung (password ditanyakan bila perlu)
+#   senja-wifi list                jaringan yang tersimpan
+#   senja-wifi forget SSID         lupakan jaringan
+#   senja-wifi up | off            nyalakan / matikan Wi-Fi
+#
+# Jaringan tersimpan di ~/.config/senja/wifi.conf (ikut tersimpan permanen bila
+# ada partisi SENJA_DATA) dan disambung otomatis saat boot.
+
+CONF=${SENJA_WIFI_CONF:-/root/.config/senja/wifi.conf}
+CTRL=/run/wpa_supplicant
+B=$(printf '\033[1m'); D=$(printf '\033[2m'); G=$(printf '\033[32m'); Y=$(printf '\033[33m'); R=$(printf '\033[31m'); N=$(printf '\033[0m')
+[ -t 1 ] || { B= D= G= Y= R= N=; }
+
+die() { echo "${R}senja-wifi:${N} $*" >&2; exit 1; }
+
+iface() {
+    for i in /sys/class/net/*; do
+        [ -d "$i/wireless" ] || [ -e "$i/phy80211" ] || continue
+        echo "${i##*/}"; return 0
+    done
+    return 1
+}
+
+need_iface() {
+    IF=$(iface) && return 0
+    if [ -n "$(ls /sys/class/ieee80211 2>/dev/null)" ]; then die "kartu Wi-Fi ada tapi belum siap (firmware?) - lihat: dmesg | grep -i firmware"; fi
+    if mountpoint -q /mnt/drivers 2>/dev/null; then die "tidak ada kartu Wi-Fi yang dikenali (lihat: senja-hw)"; fi
+    die "tidak ada kartu Wi-Fi. Driver Wi-Fi ada di ISO lengkap (bukan ISO mini/VM)."
+}
+
+W() { wpa_cli -p "$CTRL" -i "$IF" "$@"; }
+
+# heksadesimal: aman untuk SSID dengan spasi, tanda kutip, dan karakter lain
+hex() { printf %s "$1" | od -An -v -tx1 | tr -d ' \n'; }
+unhex() { printf "$(echo "$1" | sed 's/\(..\)/\\x\1/g')"; }
+# wpa_cli menulis SSID dengan escape (\" \\ \e \n \t \xNN): kembalikan ke byte aslinya
+dec() { printf "$(printf %s "$1" | sed 's/\\\\/\\x5c/g; s/\\"/\\x22/g; s/\\e/\\x1b/g; s/%/%%/g')"; }
+
+start() {
+    need_iface
+    for r in /sys/class/rfkill/rfkill*; do
+        [ "$(cat "$r/type" 2>/dev/null)" = wlan ] && echo 0 > "$r/soft" 2>/dev/null
+    done
+    ip link set "$IF" up 2>/dev/null
+    if [ ! -f "$CONF" ]; then
+        mkdir -p "${CONF%/*}"
+        printf 'ctrl_interface=%s\nupdate_config=1\n' "$CTRL" > "$CONF"
+    fi
+    chmod 600 "$CONF"
+    if ! W ping 2>/dev/null | grep -q PONG; then
+        wpa_supplicant -B -f /run/wpa_supplicant.log -i "$IF" -c "$CONF" -D nl80211 >/dev/null 2>&1 ||
+            die "wpa_supplicant gagal berjalan"
+        n=0; until W ping 2>/dev/null | grep -q PONG; do n=$((n + 1)); [ $n -gt 20 ] && die "wpa_supplicant tidak merespons"; sleep 0.2; done
+    fi
+    # DHCP otomatis setiap kali tersambung
+    if [ ! -f "/run/udhcpc.$IF.pid" ] || ! kill -0 "$(cat "/run/udhcpc.$IF.pid")" 2>/dev/null; then
+        udhcpc -b -S -i "$IF" -p "/run/udhcpc.$IF.pid" -s /usr/share/udhcpc/default.script >/dev/null 2>&1
+    fi
+}
+
+state() { W status 2>/dev/null | sed -n 's/^wpa_state=//p'; }
+
+# hasil scan -> baris: sinyal<TAB>keamanan<TAB>ssid_hex  (SSID unik, sinyal terkuat)
+scan_lines() {
+    # scan baru (FAIL-BUSY = wpa_supplicant sedang memindai sendiri: tunggu saja)
+    W scan >/dev/null 2>&1
+    i=0; while [ $i -lt 30 ]; do                      # pindai pasif (5/6 GHz) bisa >8 detik
+        sleep 0.5; i=$((i + 1))
+        [ $i -ge 6 ] && [ "$(W scan_results 2>/dev/null | wc -l)" -gt 1 ] && break
+    done
+    W scan_results 2>/dev/null | awk -F'\t' 'NR > 1 && $5 != "" {
+        sec = "terbuka"
+        if ($4 ~ /EAP/) sec = "enterprise"
+        else if ($4 ~ /SAE/ && $4 ~ /PSK/) sec = "WPA2/WPA3"
+        else if ($4 ~ /SAE/) sec = "WPA3"
+        else if ($4 ~ /PSK/) sec = "WPA2"
+        else if ($4 ~ /OWE/) sec = "OWE"
+        else if ($4 ~ /WEP/) sec = "WEP"
+        if (!($5 in best) || $3 + 0 > best[$5] + 0) { best[$5] = $3 + 0; s[$5] = sec }
+    } END { for (k in best) print best[k] "\t" s[k] "\t" k }' | sort -rn | while IFS='	' read -r sig sec ssid; do
+        printf '%s\t%s\t%s\n' "$sig" "$sec" "$(hex "$(dec "$ssid")")"
+    done
+}
+
+bars() { # dBm -> batang sinyal
+    if [ "$1" -ge -55 ]; then echo "▂▄▆█"; elif [ "$1" -ge -67 ]; then echo "▂▄▆${D}█${N}"
+    elif [ "$1" -ge -78 ]; then echo "▂▄${D}▆█${N}"; else echo "▂${D}▄▆█${N}"; fi
+}
+
+cmd_scan() {
+    start
+    echo "${D}memindai...${N}"
+    scan_lines > /tmp/.wifi-scan.$$
+    [ -s /tmp/.wifi-scan.$$ ] || { rm -f /tmp/.wifi-scan.$$; echo "tidak ada jaringan ditemukan"; return 1; }
+    cur=$(dec "$(W status 2>/dev/null | sed -n 's/^ssid=//p')")
+    n=0
+    while IFS='	' read -r sig sec h; do
+        n=$((n + 1)); s=$(unhex "$h")
+        m=; [ "$s" = "$cur" ] && [ "$(state)" = COMPLETED ] && m=" ${G}● tersambung${N}"
+        printf "%3d  %b  %-32s ${D}%s${N}%b\n" $n "$(bars "$sig")" "$s" "$sec" "$m"
+    done < /tmp/.wifi-scan.$$
+    [ "$1" = keep ] || rm -f /tmp/.wifi-scan.$$
+}
+
+net_id() { # id jaringan tersimpan untuk SSID
+    W list_networks 2>/dev/null | sed 1d | while IFS='	' read -r i s _; do
+        [ "$(dec "$s")" = "$1" ] && { echo "$i"; break; }
+    done
+}
+
+ask_pass() {
+    printf "%s" "$1" >&2
+    stty -echo 2>/dev/null; read -r p; stty echo 2>/dev/null; echo >&2
+    printf %s "$p"
+}
+
+cmd_connect() {
+    ssid=$1; pass=$2
+    [ -n "$ssid" ] || die "pakai: senja-wifi connect SSID [PASSWORD]"
+    start
+    sec=$(scan_lines | awk -F'\t' -v h="$(hex "$ssid")" '$3 == h { print $2; exit }')
+    hidden=; [ -n "$sec" ] || { hidden=1; sec=WPA2; echo "${Y}\"$ssid\" tidak terlihat; dicoba sebagai jaringan tersembunyi (WPA2)${N}"; }
+    [ "$sec" = WEP ] && die "WEP tidak didukung (sudah usang dan tidak aman)"
+    case "$sec" in
+        WPA2|WPA3|WPA2/WPA3)
+            [ -n "$pass" ] || pass=$(ask_pass "Password untuk \"$ssid\": ")
+            [ ${#pass} -ge 8 ] || [ "$sec" = WPA3 ] || die "password WPA2 minimal 8 karakter" ;;
+        enterprise)
+            printf "Nama pengguna: "; read -r user
+            [ -n "$pass" ] || pass=$(ask_pass "Password: ") ;;
+    esac
+
+    old=$(net_id "$ssid"); [ -n "$old" ] && W remove_network "$old" >/dev/null
+    id=$(W add_network | tail -1)
+    W set_network "$id" ssid "$(hex "$ssid")" >/dev/null
+    [ -n "$hidden" ] && W set_network "$id" scan_ssid 1 >/dev/null
+    q() { printf '"%s"' "$1"; }
+    case "$sec" in
+        WPA2)       W set_network "$id" key_mgmt WPA-PSK >/dev/null
+                    W set_network "$id" psk "$(q "$pass")" >/dev/null ;;
+        WPA2/WPA3)  W set_network "$id" key_mgmt "WPA-PSK SAE" >/dev/null
+                    W set_network "$id" ieee80211w 1 >/dev/null
+                    W set_network "$id" psk "$(q "$pass")" >/dev/null ;;
+        WPA3)       W set_network "$id" key_mgmt SAE >/dev/null
+                    W set_network "$id" ieee80211w 2 >/dev/null
+                    W set_network "$id" sae_password "$(q "$pass")" >/dev/null ;;
+        OWE)        W set_network "$id" key_mgmt OWE >/dev/null
+                    W set_network "$id" ieee80211w 2 >/dev/null ;;
+        enterprise) W set_network "$id" key_mgmt WPA-EAP >/dev/null
+                    W set_network "$id" eap "PEAP TTLS" >/dev/null
+                    W set_network "$id" phase2 '"auth=MSCHAPV2"' >/dev/null
+                    W set_network "$id" identity "$(q "$user")" >/dev/null
+                    W set_network "$id" password "$(q "$pass")" >/dev/null ;;
+        *)          W set_network "$id" key_mgmt NONE >/dev/null ;;
+    esac
+    W select_network "$id" >/dev/null
+    printf "menyambung ke %s" "$B$ssid$N"
+    i=0
+    while [ $i -lt 40 ]; do
+        sleep 0.5; i=$((i + 1)); printf .
+        st=$(state)
+        [ "$st" = COMPLETED ] && break
+    done
+    echo
+    if [ "$st" != COMPLETED ]; then
+        W remove_network "$id" >/dev/null; W save_config >/dev/null
+        W enable_network all >/dev/null 2>&1
+        die "gagal tersambung (password salah atau sinyal terlalu lemah)"
+    fi
+    W enable_network all >/dev/null 2>&1
+    W save_config >/dev/null
+    # tunggu alamat IP
+    i=0; ip=
+    while [ $i -lt 40 ]; do
+        ip=$(ip -4 -o addr show "$IF" | awk '{print $4}' | head -1); [ -n "$ip" ] && break
+        # udhcpc mungkin sedang menunggu (tidak ada link saat mulai): minta DHCP sekarang
+        case $i in 1|10|20) kill -USR1 "$(cat "/run/udhcpc.$IF.pid" 2>/dev/null)" 2>/dev/null ;; esac
+        sleep 0.5; i=$((i + 1))
+    done
+    echo "${G}✓ tersambung${N} ke $ssid  ${D}${ip:-(belum dapat alamat IP)}${N}"
+}
+
+cmd_status() {
+    IF=$(iface) || { echo "Wi-Fi: tidak ada kartu Wi-Fi"; return 0; }
+    if ! W ping 2>/dev/null | grep -q PONG; then echo "Wi-Fi ($IF): mati   ${D}(senja-wifi up)${N}"; return 0; fi
+    st=$(state)
+    if [ "$st" = COMPLETED ]; then
+        s=$(dec "$(W status | sed -n 's/^ssid=//p')"); k=$(W status | sed -n 's/^key_mgmt=//p')
+        case "$k" in NONE) k=terbuka ;; SAE*|FT-SAE*) k=WPA3 ;; *PSK*) k=WPA2 ;; *EAP*) k=enterprise ;; esac
+        sig=$(W signal_poll | sed -n 's/^RSSI=//p')
+        ip=$(ip -4 -o addr show "$IF" | awk '{print $4}' | head -1)
+        printf "Wi-Fi (%s): ${G}tersambung${N} ke %s  %b  ${D}%s dBm · %s · %s${N}\n" "$IF" "$B$s$N" "$(bars "${sig:--90}")" "$sig" "$k" "${ip:-tanpa IP}"
+    else
+        echo "Wi-Fi ($IF): tidak tersambung ${D}($st)${N}"
+    fi
+}
+
+cmd_list() {
+    IF=$(iface) 2>/dev/null
+    if [ -n "$IF" ] && W ping 2>/dev/null | grep -q PONG; then
+        W list_networks | sed 1d | while IFS='	' read -r _ s _ f; do
+            case "$f" in *CURRENT*) f="  (tersambung)" ;; *) f= ;; esac
+            echo "  $(dec "$s")$f"
+        done
+    elif [ -f "$CONF" ]; then
+        grep -E '^\s*ssid=' "$CONF" | sed 's/^\s*ssid="\{0,1\}//; s/"$//; s/^/  /'
+    fi
+}
+
+cmd_forget() {
+    [ -n "$1" ] || die "pakai: senja-wifi forget SSID"
+    start
+    id=$(net_id "$1"); [ -n "$id" ] || die "tidak tersimpan: $1"
+    W remove_network "$id" >/dev/null && W save_config >/dev/null && echo "dilupakan: $1"
+}
+
+cmd_off() {
+    IF=$(iface) || return 0
+    W terminate >/dev/null 2>&1
+    [ -f "/run/udhcpc.$IF.pid" ] && kill "$(cat "/run/udhcpc.$IF.pid")" 2>/dev/null
+    ip link set "$IF" down 2>/dev/null
+    echo "Wi-Fi dimatikan"
+}
+
+cmd_menu() {
+    (
+        echo "${B}Wi-Fi${N}"; echo
+        cmd_status; echo
+        cmd_scan keep || exit 0
+        echo
+        printf "Nomor jaringan (Enter = batal, h = tersembunyi, l = lupakan): "; read -r c
+        case "$c" in
+            "") ;;
+            h|H) printf "Nama jaringan (SSID): "; read -r s; [ -n "$s" ] && cmd_connect "$s" ;;
+            l|L) printf "Nama jaringan yang dilupakan: "; read -r s; [ -n "$s" ] && cmd_forget "$s" ;;
+            *[!0-9]*) echo "pilihan tidak dikenal" ;;
+            *) line=$(sed -n "${c}p" /tmp/.wifi-scan.* 2>/dev/null | head -1)
+               if [ -n "$line" ]; then cmd_connect "$(unhex "$(printf %s "$line" | cut -f3)")"
+               else echo "nomor tidak ada"; fi ;;
+        esac
+    )
+    rm -f /tmp/.wifi-scan.*
+    printf "\nTekan Enter untuk menutup"; read -r _
+}
+
+[ "$(id -u)" = 0 ] || [ "${1:-}" = "" ] || die "perlu root"
+case "${1:-}" in
+    "")              cmd_status ;;
+    menu)            cmd_menu ;;
+    scan)            cmd_scan ;;
+    connect|c)       shift; cmd_connect "$@" ;;
+    list|ls)         cmd_list ;;
+    forget)          shift; cmd_forget "$1" ;;
+    up|on)           start; cmd_status ;;
+    boot)            # dari rcS: tunggu kartu Wi-Fi (firmware dimuat async), nyalakan bila ada
+                     i=0; while ! iface >/dev/null; do i=$((i + 1)); [ $i -gt 20 ] && exit 0; sleep 0.5; done
+                     start >/dev/null 2>&1 ;;
+    off|down)        cmd_off ;;
+    -h|--help|help)  sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//' ;;
+    *)               die "perintah tidak dikenal: $1 (lihat: senja-wifi help)" ;;
+esac

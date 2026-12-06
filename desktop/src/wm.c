@@ -1,5 +1,6 @@
 /* wm.c - window manager, compositor, menu bar, dock, Spotlight, main loop */
 #include "sde.h"
+#include "mixer.h"
 #include <math.h>
 #include <poll.h>
 #include <time.h>
@@ -434,7 +435,154 @@ static void dock_click(int i)
 static Menu menus[12];
 static Rect menu_rects[12];
 static int nmenus, menu_open = -1, menu_hover = -1;
-static Rect status_search;
+static Rect status_search, status_vol, status_net;
+
+/* ---- audio, kecerahan, OSD -------------------------------------------- */
+static struct { int kind, val, muted; long until; } OSD;      /* kind 1 = volume, 2 = kecerahan */
+static long last_click;
+
+static Rect osd_box(void)
+{
+    int w = SC(200), h = SC(200);
+    return (Rect){ (SCR_W - w) / 2, SCR_H - h - SC(150), w, h };
+}
+
+static void osd_show(int kind, int val, int muted)
+{
+    OSD.kind = kind; OSD.val = val; OSD.muted = muted;
+    OSD.until = now_ms() + 1500;
+    wm_damage(rect_inflate(osd_box(), SC(40)));
+    wm_damage((Rect){ SCR_W / 2, 0, SCR_W / 2, MB_H });
+}
+
+static void volume_change(int delta, int toggle_mute)
+{
+    int vol, muted;
+    if (mixer_get(&vol, &muted) < 0) { mixer_close(); if (mixer_get(&vol, &muted) < 0) return; }
+    if (toggle_mute) { muted = !muted; mixer_set_mute(muted); }
+    else {
+        vol = CLAMP(vol + delta, 0, 100);
+        mixer_set(vol);
+        muted = vol == 0;
+        if (now_ms() - last_click > 150) { last_click = now_ms(); spawn_detached("senja-audio click"); }
+    }
+    osd_show(1, vol, muted);
+}
+
+/* layar laptop: /sys/class/backlight (firmware > platform > raw, seperti systemd) */
+static int backlight_change(int delta)
+{
+    static const char *pref[] = { "firmware", "platform", "raw" };
+    char best[300] = "";
+    for (int k = 0; k < 3 && !best[0]; k++) {
+        DIR *d = opendir("/sys/class/backlight");
+        if (!d) return -1;
+        struct dirent *e;
+        while ((e = readdir(d))) {
+            if (e->d_name[0] == '.') continue;
+            char p[300], t[32] = "";
+            snprintf(p, sizeof p, "/sys/class/backlight/%s/type", e->d_name);
+            FILE *f = fopen(p, "r");
+            if (f) { if (fscanf(f, "%31s", t) != 1) t[0] = 0; fclose(f); }
+            if (!strcmp(t, pref[k])) { snprintf(best, sizeof best, "/sys/class/backlight/%s", e->d_name); break; }
+        }
+        closedir(d);
+    }
+    if (!best[0]) return -1;
+    char p[340];
+    long cur = 0, max = 0;
+    snprintf(p, sizeof p, "%s/max_brightness", best);
+    FILE *f = fopen(p, "r");
+    if (f) { if (fscanf(f, "%ld", &max) != 1) max = 0; fclose(f); }
+    snprintf(p, sizeof p, "%s/brightness", best);
+    if ((f = fopen(p, "r"))) { if (fscanf(f, "%ld", &cur) != 1) cur = 0; fclose(f); }
+    if (max <= 0) return -1;
+    int pct = (int)((cur * 100 + max / 2) / max);
+    pct = CLAMP(pct + delta, 5, 100);
+    if ((f = fopen(p, "w"))) { fprintf(f, "%ld", (pct * max + 50) / 100); fclose(f); }
+    osd_show(2, pct, 0);
+    return pct;
+}
+
+/* ikon speaker: badan + corong + gelombang sesuai volume */
+static void draw_speaker(Surface *s, float cx, float cy, float k, int vol, int muted, u32 c)
+{
+    fill_rect(s, (int)(cx - 6 * k), (int)(cy - 2.5f * k), (int)(3 * k + 1), (int)(5 * k + 1), c);
+    for (float x = 0; x <= 4 * k; x += 1) {
+        float h = 2.5f * k + x / (4 * k) * 3.5f * k;
+        fill_rect(s, (int)(cx - 3 * k + x), (int)(cy - h), 1, (int)(2 * h + 1), c);
+    }
+    if (muted) {
+        float x0 = cx + 3 * k, d = 2.6f * k;
+        draw_line(s, x0, cy - d, x0 + 2 * d, cy + d, 1.6f * k / 1.4f, c);
+        draw_line(s, x0, cy + d, x0 + 2 * d, cy - d, 1.6f * k / 1.4f, c);
+        return;
+    }
+    int arcs = vol <= 0 ? 0 : vol < 34 ? 1 : vol < 67 ? 2 : 3;
+    for (int i = 1; i <= 3; i++) {
+        float r = 3.2f * k * i;
+        u32 ac = i <= arcs ? c : ALPHA(c, 50);
+        for (float a = -0.75f; a <= 0.75f; a += 0.05f)
+            fill_circle(s, cx + 1 * k + cosf(a) * r, cy + sinf(a) * r, 0.75f * k, ac);
+    }
+}
+
+static void draw_sun(Surface *s, float cx, float cy, float k, u32 c)
+{
+    fill_circle(s, cx, cy, 4 * k, c);
+    for (int i = 0; i < 8; i++) {
+        float a = i * (float)M_PI / 4;
+        draw_line(s, cx + cosf(a) * 6.5f * k, cy + sinf(a) * 6.5f * k, cx + cosf(a) * 9 * k, cy + sinf(a) * 9 * k, 1.6f * k, c);
+    }
+}
+
+static void draw_osd(void)
+{
+    if (!OSD.until) return;
+    Rect b = osd_box();
+    draw_shadow(&scene, b.x, b.y, b.w, b.h, SC(22), SC(30), 70);
+    fill_rrect(&scene, b.x, b.y, b.w, b.h, SC(22), T.dark ? ARGB(225, 40, 40, 44) : ARGB(220, 236, 236, 240));
+    u32 c = T.dark ? ARGB(235, 255, 255, 255) : ARGB(220, 30, 30, 36);
+    float cx = b.x + b.w / 2.f, cy = b.y + SC(80);
+    if (OSD.kind == 1) draw_speaker(&scene, cx - SC(6), cy, SC(4.2f), OSD.val, OSD.muted, c);
+    else draw_sun(&scene, cx, cy, SC(3.6f), c);
+    int segs = 16, gap = SC(2), bw = b.w - SC(40), bx = b.x + SC(20), by = b.y + b.h - SC(42), bh = SC(8);
+    int sw = (bw - gap * (segs - 1)) / segs;
+    int lit = OSD.muted ? 0 : (OSD.val * segs + 50) / 100;
+    for (int i = 0; i < segs; i++)
+        fill_rect(&scene, bx + i * (sw + gap), by, sw, bh, i < lit ? c : ALPHA(c, 45));
+}
+
+/* jaringan: Wi-Fi (kekuatan sinyal dari /proc/net/wireless) atau kabel */
+static void net_state(int *wifi, int *wifi_bars, int *wired)
+{
+    *wifi = *wired = 0; *wifi_bars = 0;
+    DIR *d = opendir("/sys/class/net");
+    if (!d) return;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        if (e->d_name[0] == '.' || !strcmp(e->d_name, "lo")) continue;
+        char p[300], st[16] = "";
+        snprintf(p, sizeof p, "/sys/class/net/%s/operstate", e->d_name);
+        FILE *g = fopen(p, "r");
+        if (g) { if (fscanf(g, "%15s", st) != 1) st[0] = 0; fclose(g); }
+        snprintf(p, sizeof p, "/sys/class/net/%s/wireless", e->d_name);
+        struct stat sb;
+        int wl = stat(p, &sb) == 0;
+        if (wl) *wifi = !strcmp(st, "up") ? 2 : (*wifi ? *wifi : 1);
+        else if (!strcmp(st, "up")) *wired = 1;
+    }
+    closedir(d);
+    FILE *f = fopen("/proc/net/wireless", "r");
+    if (f) {
+        char line[256];
+        while (fgets(line, sizeof line, f)) {
+            char nm[32]; float q;
+            if (sscanf(line, " %31[^:]: %*x %f", nm, &q) == 2) *wifi_bars = CLAMP((int)(q * 3 / 70 + 0.7f), 1, 3);
+        }
+        fclose(f);
+    }
+}
 
 static void menu_add(Menu *m, const char *label, const char *sc, int act, int flags)
 {
@@ -620,29 +768,34 @@ static void draw_status_icons(int *xr)
         x -= SC(16);
     }
 
-    /* jaringan */
-    int up = 0;
-    DIR *d = opendir("/sys/class/net");
-    if (d) {
-        struct dirent *e;
-        while ((e = readdir(d))) {
-            if (e->d_name[0] == '.' || !strcmp(e->d_name, "lo")) continue;
-            char p[300], st[16] = "";
-            snprintf(p, sizeof p, "/sys/class/net/%s/operstate", e->d_name);
-            FILE *g = fopen(p, "r");
-            if (g) { if (fscanf(g, "%15s", st) != 1) st[0] = 0; fclose(g); }
-            if (!strcmp(st, "up")) up = 1;
+    /* volume */
+    int vol, muted;
+    if (mixer_get(&vol, &muted) == 0) {
+        status_vol = (Rect){ x - SC(24), 0, SC(26), MB_H };
+        draw_speaker(&scene, x - SC(13), cy, SC(1.05f), vol, muted, c);
+        x -= SC(30);
+    } else status_vol = (Rect){ 0 };
+
+    /* jaringan: Wi-Fi (busur = kekuatan sinyal) atau kabel */
+    int wifi, bars, wired;
+    net_state(&wifi, &bars, &wired);
+    status_net = (Rect){ x - SC(20), 0, SC(22), MB_H };
+    if (wired && wifi != 2) {
+        float ix = x - SC(9);
+        stroke_rrect(&scene, (int)(ix - SC(6)), cy - SC(5), SC(12), SC(9), SC(2), c);
+        for (int i = 0; i < 3; i++) fill_rect(&scene, (int)(ix - SC(3.5f) + i * SC(3)), cy - SC(2), SC(1.4f), SC(3), c);
+        fill_rect(&scene, (int)(ix - SC(2)), cy + SC(4), SC(4), SC(2), c);
+    } else {
+        float ix = x - SC(8), iy = cy + SC(5);
+        int lit = wifi == 2 ? bars : 0;
+        u32 dim = ALPHA(c, wifi ? 70 : 45);
+        fill_circle(&scene, ix, iy, SC(1.6), wifi == 2 ? c : dim);
+        for (int i = 1; i <= 2; i++) {
+            float r = SC(4.5f) * i;
+            u32 nc = i < lit ? c : dim;
+            for (float a = -2.35f; a <= -0.79f; a += 0.06f)
+                fill_circle(&scene, ix + cosf(a) * r, iy + sinf(a) * r, SC(0.9f), nc);
         }
-        closedir(d);
-    }
-    /* ikon: tiga busur seperti sinyal */
-    float ix = x - SC(8), iy = cy + SC(5);
-    u32 nc = up ? c : ALPHA(c, 90);
-    fill_circle(&scene, ix, iy, SC(1.6), nc);
-    for (int i = 1; i <= 2; i++) {
-        float r = SC(4.5f) * i;
-        for (float a = -2.35f; a <= -0.79f; a += 0.06f)
-            fill_circle(&scene, ix + cosf(a) * r, iy + sinf(a) * r, SC(0.9f), nc);
     }
     x -= SC(26);
     *xr = x;
@@ -1071,6 +1224,7 @@ static void render(void)
     draw_menu();
     draw_switcher();
     draw_spotlight();
+    draw_osd();
     draw_cursor();
     if (!headless) fb_present(&scene, d);
 }
@@ -1263,6 +1417,8 @@ static void handle_down(Event *e)
     }
     if (e->y < MB_H) {
         if (rect_has(status_search, e->x, e->y)) { wm_spotlight(); return; }
+        if (rect_has(status_vol, e->x, e->y)) { volume_change(0, 1); return; }
+        if (rect_has(status_net, e->x, e->y)) { terminal_open(getenv("HOME"), "senja-wifi menu"); return; }
         for (int i = 0; i < nmenus; i++)
             if (rect_has(menu_rects[i], e->x, e->y)) { menu_show(i); return; }
         return;
@@ -1314,6 +1470,13 @@ static void handle_key(Event *e)
             if (w) wm_focus(w);
         }
         return;
+    }
+    switch (e->key) {                               /* tombol media: selalu berlaku */
+    case KEY_VOLUMEUP: volume_change((e->mods & MOD_SHIFT) ? 2 : 6, 0); return;
+    case KEY_VOLUMEDOWN: volume_change((e->mods & MOD_SHIFT) ? -2 : -6, 0); return;
+    case KEY_MUTE: volume_change(0, 1); return;
+    case KEY_BRIGHTNESSUP: backlight_change(6); return;
+    case KEY_BRIGHTNESSDOWN: backlight_change(-6); return;
     }
     int m = e->mods;
     if (e->key == KEY_LEFTSHIFT || e->key == KEY_RIGHTSHIFT || e->key == KEY_LEFTCTRL || e->key == KEY_RIGHTCTRL ||
@@ -1368,6 +1531,7 @@ static void handle_key(Event *e)
 static void handle_scroll(Event *e)
 {
     if (SP.open || menu_open >= 0) return;
+    if (e->y < MB_H && rect_has(status_vol, e->x, e->y)) { volume_change(e->dy > 0 ? 4 : -4, 0); return; }
     Window *w = win_at(e->x, e->y, 0);
     if (w && e->y >= w->y + TB_H && w->app->mouse) w->app->mouse(w, e, e->x - w->x, e->y - w->y - TB_H);
 }
@@ -1576,6 +1740,7 @@ int main(int argc, char **argv)
         int dfd = fb_pollfd(), dslot = -1;
         if (dfd >= 0) { dslot = n; pfd[n] = (struct pollfd){ dfd, POLLIN, 0 }; pw[n++] = NULL; }
         int timeout = 1000 - (int)(now_ms() % 1000) + 5;
+        if (OSD.until) timeout = MIN(timeout, MAX(10, (int)(OSD.until - now_ms())));
         if (poll(pfd, n, timeout) < 0 && errno != EINTR) break;
 
         if (dslot >= 0 && (pfd[dslot].revents & POLLIN)) fb_readable();   /* vsync: kirim frame berikutnya */
@@ -1608,6 +1773,7 @@ int main(int argc, char **argv)
             }
             while (waitpid(-1, NULL, WNOHANG) > 0) {}
         }
+        if (OSD.until && now_ms() >= OSD.until) { OSD.until = 0; wm_damage(rect_inflate(osd_box(), SC(40))); }
         render();
     }
     for (int i = 0; i < nwin; i++) if (wins[i]->app->destroy) wins[i]->app->destroy(wins[i]);

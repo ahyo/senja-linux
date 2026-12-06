@@ -1,0 +1,10 @@
+name=alsa-lib version=1.2.16.1
+desc="Library audio ALSA (dipakai aplay, alsamixer, dan program audio lain)"
+license=LGPL-2.1
+url=https://www.alsa-project.org/files/pub/lib/alsa-lib-$version.tar.bz2
+sha256=f740db7f488255944ffd4428416ee3390a96742856916433df468c281436480e
+build() {
+    ./configure $HOSTCONF --disable-static --disable-python --disable-topology
+    make -j"$JOBS"
+    make install DESTDIR="$PKG"
+}

@@ -2,3 +2,4 @@ out/
 desktop/build/
 .keys/
 .DS_Store
+__pycache__/

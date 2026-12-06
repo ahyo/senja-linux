@@ -19,7 +19,8 @@ import subprocess
 import sys
 
 repo, tag, url, listfile, dest = sys.argv[1:6]
-SKIP_PREFIX = ("nvidia/",)      # GSP NVIDIA sangat besar; nouveau dipakai hanya untuk GPU lama
+SKIP_PREFIX = ("nvidia/",       # GSP NVIDIA sangat besar; nouveau dipakai hanya untuk GPU lama
+               "ath11k/QCN9074/", "ath11k/IPQ", "ath12k/QCN9274/", "ath12k/IPQ")   # chip access point
 
 
 def git(*a, **kw):
@@ -44,6 +45,14 @@ for line in open(os.path.join(repo, "WHENCE"), encoding="utf-8", errors="replace
     if m:
         links[m.group(1)] = posixpath.normpath(posixpath.join(posixpath.dirname(m.group(1)), m.group(2)))
 
+def resolve(n):
+    real, hops = n, 0
+    while real in links and hops < 8:
+        real, hops = links[real], hops + 1
+    return real if real in files else None
+
+
+allnames = files | set(links)
 wanted = sorted({l.strip() for l in open(listfile) if l.strip()})
 pick = {}            # nama di /lib/firmware -> path nyata di repo
 missing = []
@@ -52,17 +61,36 @@ for name in wanted:
         continue
     names = [name]
     if any(c in name for c in "*?["):
-        names = sorted(n for n in set(files) | set(links) if fnmatch.fnmatch(n, name))
+        # "*" tidak melewati "/" (seperti permintaan firmware kernel: satu folder)
+        names = sorted(n for n in allnames if fnmatch.fnmatch(n, name)
+                       and n.count("/") == name.count("/") and not n.startswith(SKIP_PREFIX))
     for n in names:
-        real, hops = n, 0
-        while real in links and hops < 8:
-            real, hops = links[real], hops + 1
-        if real in files:
-            pick[n] = real
-        else:
+        real = resolve(n)
+        if real is None:
+            # iwlwifi dkk. meminta API tertinggi (X-NN.ucode) yang mungkin belum ada
+            # di linux-firmware: pakai versi tertinggi yang tersedia (<= NN)
+            m = re.match(r"^(.*-)(\d+)(\.ucode)$", n)
+            if m:
+                pat = re.compile(re.escape(m.group(1)) + r"(\d+)" + re.escape(m.group(3)) + "$")
+                cands = sorted(((int(x.group(1)), f) for f in allnames for x in [pat.match(f)]
+                                if x and int(x.group(1)) <= int(m.group(2)) and resolve(f)), reverse=True)
+                if cands:
+                    n = cands[0][1]
+                    real = resolve(n)
+        if real is None:
             missing.append(n)
+            continue
+        pick[n] = real
+        # iwlwifi AX210 ke atas juga butuh berkas .pnvm (tanpa nomor API)
+        m = re.match(r"^(.*iwlwifi-[^/]*?)-\d+\.ucode$", n)
+        if m and resolve(m.group(1) + ".pnvm"):
+            pick[m.group(1) + ".pnvm"] = resolve(m.group(1) + ".pnvm")
 
-vendors = sorted({n.split("/")[0] for n in pick})
+def vendor(n):
+    return n.split("/")[0] if "/" in n else re.split(r"[-_.]", n)[0]
+
+
+vendors = sorted({vendor(n) for n in pick})
 lic = sorted(f for f in files if "/" not in f and re.match(r"LICEN[CS]E", f)
              and any(v.lower() in f.lower() for v in vendors))
 git("sparse-checkout", "set", "--no-cone", "/WHENCE", *("/" + p for p in sorted(set(pick.values()) | set(lic))))
@@ -81,6 +109,8 @@ for f in lic + ["WHENCE"]:
 
 print(f"  firmware: {len(pick)} berkas, {total / 1048576:.1f} MB "
       f"({', '.join(vendors)}); tidak ada di {tag}: {len(missing)}")
+for n in missing[:12]:
+    print(f"    (tidak ada) {n}")
 for v in vendors:
-    s = sum(os.path.getsize(os.path.join(dest, n)) for n in pick if n.startswith(v + "/"))
+    s = sum(os.path.getsize(os.path.join(dest, n)) for n in pick if vendor(n) == v)
     print(f"    {v:10s} {s / 1048576:6.1f} MB")

@@ -58,6 +58,7 @@ done
     echo "media: ${media:-tidak ditemukan}"
     if mountpoint -q /mnt/drivers; then
         echo "paket driver: terpasang"
+        for b in /mnt/drivers/bin/*; do [ -e "$b" ] && ln -sf "$b" /usr/sbin/; done   # wpa_supplicant, iw
         [ -e /dev/fb0 ] && /usr/bin/sde --splash 35 2>/dev/null
         for dev in /sys/bus/pci/devices/* /sys/bus/usb/devices/*; do
             [ -f "$dev/modalias" ] && [ ! -e "$dev/driver" ] || continue
@@ -80,6 +81,12 @@ if [ -n "$data" ]; then
     fi
 fi
 
+# audio: keluaran HDA bawaannya bisu -> nyalakan + volume awal (codec butuh waktu sejenak)
+[ -d /mnt/drivers/modules ] && ( sleep 2; /usr/bin/senja-audio init 70 >> /run/senja-hw.log 2>&1 ) &
+
+# Wi-Fi: sambung otomatis ke jaringan yang tersimpan (~/.config/senja/wifi.conf)
+[ -d /mnt/drivers/modules ] && /usr/bin/senja-wifi boot >/dev/null 2>&1 &
+
 # paket spk yang sudah dipasang (tersimpan di SENJA_DATA, atau baru saja di RAM)
 [ -x /usr/bin/spk ] && /usr/bin/spk boot >/dev/null 2>&1
 
@@ -99,6 +106,8 @@ ip link set lo up
 for n in /sys/class/net/*; do
     n=${n##*/}
     case "$n" in lo) continue;; esac
+    [ -d "/sys/class/net/$n/wireless" ] && continue      # Wi-Fi diurus senja-wifi
+    [ "$(cat "/sys/class/net/$n/type" 2>/dev/null)" = 1 ] || continue   # hanya Ethernet (bukan sit0 dsb.)
     ip link set "$n" up 2>/dev/null
     udhcpc -b -S -i "$n" -s /usr/share/udhcpc/default.script >/dev/null 2>&1
 done
