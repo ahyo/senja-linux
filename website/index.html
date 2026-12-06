@@ -141,6 +141,22 @@ details[open] summary:after{content:"\2212"}
 details p,details ul{color:var(--muted);margin:0 0 18px}
 details ul{padding-left:20px}
 
+/* history */
+.tl{list-style:none;margin:0;padding:0;position:relative}
+.tl:before{content:"";position:absolute;left:7px;top:8px;bottom:8px;width:2px;background:var(--line)}
+.tl li{position:relative;padding:0 0 30px 40px}
+.tl li:last-child{padding-bottom:0}
+.tl li:before{content:"";position:absolute;left:0;top:6px;width:16px;height:16px;border-radius:50%;background:var(--bg);border:2px solid var(--violet)}
+.tl li.rel:before{background:var(--grad);border-color:transparent}
+.tl li.wip:before{border-style:dashed;border-color:var(--dim)}
+.tl .when{font-size:13px;color:var(--dim);font-weight:600;letter-spacing:.04em;text-transform:uppercase}
+.tl .tag{display:inline-block;font-size:12px;font-weight:600;padding:1px 8px;border-radius:99px;margin-left:8px;vertical-align:1px;background:#2a2046;color:var(--sun)}
+.tl h3{margin:4px 0 6px;font-size:19px}
+.tl ul{list-style:disc;margin:0;padding-left:18px;color:var(--muted);font-size:15px}
+.tl li li{padding:0;margin:2px 0}
+.tl li li:before{display:none}
+.tl .src{font-size:13px;color:var(--dim)}
+
 footer{margin-top:110px;border-top:1px solid var(--line);padding:36px 0 50px;color:var(--dim);font-size:14px}
 footer .wrap{display:flex;gap:24px;justify-content:space-between;flex-wrap:wrap}
 </style>
@@ -158,6 +174,7 @@ footer .wrap{display:flex;gap:24px;justify-content:space-between;flex-wrap:wrap}
       <a href="#screens">Screenshots</a>
       <a href="#run">How to run</a>
       <a href="#inside">Under the hood</a>
+      <a href="#history">History</a>
       <a href="#faq">FAQ</a>
       <a href="#about">About</a>
       <a href="https://github.com/ahyo/senja-linux">GitHub</a>
@@ -356,6 +373,67 @@ e23b8c88222a4717245f96d3b36dfe7522cf40cde71db83ee02df6d484484a51  senja-linux-0.
         </tbody>
       </table>
     </div>
+  </div>
+</section>
+
+<section id="history">
+  <div class="wrap">
+    <div class="head">
+      <h2>History</h2>
+      <p>How Senja has grown, newest first. Every step is a commit on <a href="https://github.com/ahyo/senja-linux">GitHub</a>, so you can see exactly what changed.</p>
+    </div>
+    <ol class="tl">
+      <li class="wip">
+        <div class="when">Now<span class="tag">In development</span></div>
+        <h3>Wayland, Xwayland and Flatpak</h3>
+        <ul>
+          <li>Senja Desktop becomes a Wayland compositor, so GTK, Qt and Electron apps open as normal Senja windows.</li>
+          <li>Xwayland for older X11 apps, with Senja Desktop as their window manager.</li>
+          <li>Flatpak, so apps from Flathub such as Chrome, Firefox, VS Code and LibreOffice can be installed.</li>
+        </ul>
+      </li>
+      <li>
+        <div class="when">6 December 2026</div>
+        <h3>Word documents from the terminal</h3>
+        <ul>
+          <li>New package <code>wordcraft-cli</code>: converts .docx to and from PDF, ODT, RTF, HTML, Markdown and text, and renders pages to PNG.</li>
+          <li>New package <code>fonts-office</code>: Liberation, Carlito and Caladea, with the same letter widths as Arial, Times New Roman, Calibri and Cambria, so PDFs keep Word's layout.</li>
+        </ul>
+        <a class="src" href="https://github.com/ahyo/senja-linux/commit/cadac1c">commit cadac1c</a>
+      </li>
+      <li>
+        <div class="when">6 December 2026</div>
+        <h3>Sound and Wi-Fi</h3>
+        <ul>
+          <li>Sound on Intel HD Audio and USB audio. Volume keys show an on-screen display, and the speaker icon in the top bar mutes on click.</li>
+          <li>Wi-Fi for Intel, Realtek, MediaTek and Qualcomm Atheros cards, with WPA2, WPA3 and enterprise networks. Click the network icon to connect; saved networks reconnect at boot.</li>
+          <li>Wi-Fi tools live in the driver pack, so the mini ISO stays at 15 MB.</li>
+        </ul>
+        <a class="src" href="https://github.com/ahyo/senja-linux/commit/a85cda7">commit a85cda7</a>
+      </li>
+      <li>
+        <div class="when">6 December 2026</div>
+        <h3>Package manager and web development</h3>
+        <ul>
+          <li><code>spk</code>, Senja's own package manager: signed squashfs packages that are mounted instead of unpacked.</li>
+          <li>Packages built from source with GCC 15 for musl: Node.js, CPython with pip, Git, Vim, tmux, htop and more.</li>
+          <li>Next.js and Vite work, with ports 3000, 5173 and 8080 forwarded to your computer in the portable bundles.</li>
+          <li>Compressed swap (zram), and a data disk in the portable bundles so files and packages survive a restart.</li>
+        </ul>
+        <a class="src" href="https://github.com/ahyo/senja-linux/commit/34158ea">commit 34158ea</a>
+      </li>
+      <li class="rel">
+        <div class="when">6 December 2026<span class="tag">Release 0.1</span></div>
+        <h3>First public release</h3>
+        <ul>
+          <li>Linux 6.18 LTS, musl 1.2.6 and BusyBox 1.37, all built from upstream source. It is not based on another distribution.</li>
+          <li>Senja Desktop, written from scratch in C: window manager, terminal, code editor, file manager, activity monitor and settings.</li>
+          <li>Native graphics drivers for Intel, AMD and older NVIDIA cards, loaded at boot from a compressed driver pack.</li>
+          <li>One hybrid ISO that boots on BIOS and UEFI, and portable bundles for Windows and Linux that need no setup.</li>
+        </ul>
+        <a class="src" href="https://github.com/ahyo/senja-linux/commit/a62e339">commit a62e339</a>
+      </li>
+    </ol>
   </div>
 </section>
 
