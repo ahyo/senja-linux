@@ -1,0 +1,215 @@
+#!/bin/bash
+# Senja Linux - membangun paket spk dari resep di ports/ (di dalam container build).
+#
+#   ports.sh toolchain            cross-compiler GCC + binutils -> x86_64-linux-musl
+#   ports.sh keygen               buat kunci tanda tangan repo (sekali saja)
+#   ports.sh build NAMA...        bangun paket (dependensi build ikut dibangun)
+#   ports.sh all                  bangun semua resep
+#   ports.sh index                tulis ulang INDEX + INDEX.sig repo
+#
+# Hasil: $W/repo/x86_64/*.spk + INDEX + INDEX.sig  (diunggah ke /packages/)
+set -euo pipefail
+
+SRC=${SRC:-/src}
+W=${WORK:-/work}
+JOBS=${JOBS:-$(nproc)}
+. "$SRC/build/versions.sh"
+
+DL=$W/dl
+TARGET=x86_64-linux-musl
+TC=$W/tc                         # toolchain (berjalan di host build)
+TCSYS=$TC/sysroot                # sysroot target: musl + header + paket yang sudah dibangun
+REPO=$W/repo/x86_64
+KEYDIR=$SRC/.keys                # kunci privat: di disk pemilik proyek, tidak ikut rilis
+PORTS=$SRC/ports
+HOSTTOOLS=$W/hosttools           # tool yang perlu versi sama di host (mis. python)
+
+mkdir -p "$DL" "$W/src" "$W/.stamps" "$REPO" "$W/pkgbuild"
+
+log()  { printf '\n\033[1;35m==> %s\033[0m\n' "$*"; }
+have() { [ -f "$W/.stamps/$1" ]; }
+mark() { touch "$W/.stamps/$1"; }
+
+fetch() { # fetch URL [nama-file]
+    local url=$1 f=$DL/${2:-$(basename "${1%%\?*}")}
+    if [ ! -s "$f" ]; then
+        curl -fsSL --retry 4 --retry-delay 3 -o "$f.part" "$url" >&2
+        mv "$f.part" "$f"
+    fi
+    echo "$f"
+}
+
+unpack() { # unpack ARCHIVE DIR
+    rm -rf "$2"; mkdir -p "$2"
+    tar -xf "$1" -C "$2" --strip-components=1
+}
+
+# --------------------------------------------------------------------------
+stage_toolchain() {
+    have toolchain-$GCC_VER && return
+    have musl || { echo "jalankan dulu: build.sh musl" >&2; exit 1; }
+    log "Toolchain: binutils $BINUTILS_VER + GCC $GCC_VER -> $TARGET"
+    rm -rf "$TC"; mkdir -p "$TCSYS"
+    cp -a "$W/sysroot/." "$TCSYS/"
+    # symlink loader musl menunjuk path absolut di build host: buat relatif
+    ln -sfn ../usr/lib/libc.so "$TCSYS/lib/ld-musl-x86_64.so.1"
+
+    local b=$W/src/binutils g=$W/src/gcc
+    unpack "$(fetch "$BINUTILS_URL")" "$b"
+    mkdir -p "$b/build"
+    (cd "$b/build" && ../configure --target=$TARGET --prefix="$TC" --with-sysroot="$TCSYS" \
+        --disable-nls --disable-werror --disable-multilib --disable-gprofng --enable-deterministic-archives >/dev/null \
+     && make -j"$JOBS" >/dev/null && make install >/dev/null)
+
+    unpack "$(fetch "$GCC_URL")" "$g"
+    mkdir -p "$g/build"
+    (cd "$g/build" && ../configure --target=$TARGET --prefix="$TC" --with-sysroot="$TCSYS" \
+        --enable-languages=c,c++ --disable-multilib --disable-nls --disable-werror \
+        --disable-libsanitizer --disable-libssp --disable-libquadmath --disable-libitm \
+        --disable-libvtv --disable-gnu-indirect-function --disable-libmudflap \
+        --enable-shared --enable-threads=posix --enable-tls --enable-initfini-array \
+        --enable-__cxa_atexit --enable-libstdcxx-time=rt --enable-default-pie \
+        --enable-default-ssp --with-system-zlib >/dev/null \
+     && make -j"$JOBS" >/dev/null && make install-strip >/dev/null)
+
+    # uji cepat: C dan C++ dinamis dengan musl
+    printf '#include <stdio.h>\nint main(){puts("ok");}\n' > "$W/t.c"
+    printf '#include <iostream>\nint main(){std::cout<<"ok\\n";}\n' > "$W/t.cc"
+    "$TC/bin/$TARGET-gcc" "$W/t.c" -o "$W/t-c"
+    "$TC/bin/$TARGET-g++" "$W/t.cc" -o "$W/t-cc"
+    file "$W/t-c" "$W/t-cc"
+    rm -f "$W"/t.c "$W"/t.cc "$W"/t-c "$W"/t-cc
+    rm -rf "$b" "$g"
+    mark toolchain-$GCC_VER
+}
+
+# --------------------------------------------------------------------------
+stage_keygen() {
+    mkdir -p "$KEYDIR"; chmod 700 "$KEYDIR"
+    if [ -f "$KEYDIR/spk.key" ]; then echo "kunci sudah ada: $KEYDIR/spk.key"; else
+        openssl genpkey -algorithm ed25519 -out "$KEYDIR/spk.key"
+        chmod 600 "$KEYDIR/spk.key"
+    fi
+    openssl pkey -in "$KEYDIR/spk.key" -pubout -outform DER | tail -c 32 | xxd -p -c 64 > "$SRC/rootfs/etc/spk/senja.pub"
+    echo "kunci publik: $(cat "$SRC/rootfs/etc/spk/senja.pub")"
+}
+
+# --------------------------------------------------------------------------
+# Resep: ports/NAMA/build (bash). Variabel: name version release desc license
+# url sha256 [srcfile] deps (runtime) makedeps (build saja, dari ports lain).
+# Fungsi build() dijalankan di $S (source), memasang ke $PKG.
+# Opsional: hostbuild() (tool host yang dibutuhkan saat cross-compile).
+
+recipe_var() { # recipe_var NAMA VAR
+    ( unset name version release desc url sha256 deps makedeps
+      . "$PORTS/$1/build"; eval "echo \"\${$2:-}\"" )
+}
+
+declare -A BUILT
+build_one() {
+    local n=$1 d
+    [ -n "${BUILT[$n]:-}" ] && return
+    BUILT[$n]=1
+    [ -f "$PORTS/$n/build" ] || { echo "resep tidak ada: $n" >&2; exit 1; }
+    for d in $(recipe_var "$n" makedeps) $(recipe_var "$n" deps); do build_one "$d"; done
+
+    (   set -euo pipefail
+        name= version= release=1 desc= license= url= sha256= srcfile= deps= makedeps= nostrip=
+        . "$PORTS/$n/build"
+        local spk="$REPO/$name-$version-$release.spk"
+        local stamp="$W/.stamps/port-$name-$version-$release"
+        if [ -f "$spk" ] && [ -f "$stamp" ] && [ ! "$PORTS/$n/build" -nt "$stamp" ]; then
+            echo "  $name $version-$release: sudah ada"; exit 0
+        fi
+        log "Paket $name $version-$release"
+        local B=$W/pkgbuild/$name
+        rm -rf "$B"; mkdir -p "$B/src" "$B/pkg"
+        S=$B/src PKG=$B/pkg FILES=$PORTS/$n
+        if [ -n "$url" ]; then
+            local f; f=$(fetch "$url" "${srcfile:-}")
+            if [ -n "$sha256" ]; then
+                echo "$sha256  $f" | sha256sum -c --quiet - || { echo "checksum salah: $f" >&2; exit 1; }
+            else
+                echo "  (sha256 belum diisi) $(sha256sum "$f" | cut -d' ' -f1)"
+            fi
+            case "$f" in *.tar.*|*.tgz) unpack "$f" "$S" ;; *) cp "$f" "$S/" ;; esac
+        fi
+        export PATH="$TC/bin:$HOSTTOOLS/bin:$PATH"
+        export CC=$TARGET-gcc CXX=$TARGET-g++ AR=$TARGET-ar RANLIB=$TARGET-ranlib \
+               STRIP=$TARGET-strip LD=$TARGET-ld NM=$TARGET-nm OBJDUMP=$TARGET-objdump \
+               READELF=$TARGET-readelf
+        export CFLAGS="-O2 -pipe" CXXFLAGS="-O2 -pipe" LDFLAGS="-Wl,--as-needed"
+        export PKG_CONFIG_SYSROOT_DIR=$TCSYS PKG_CONFIG_LIBDIR=$TCSYS/usr/lib/pkgconfig:$TCSYS/usr/share/pkgconfig
+        export PKG_CONFIG_PATH=
+        HOSTCONF="--build=x86_64-pc-linux-gnu --host=$TARGET --prefix=/usr --sysconfdir=/etc --localstatedir=/var --mandir=/usr/share/man --disable-nls"
+        SYSROOT=$TCSYS
+        cd "$S"
+        if declare -F hostbuild >/dev/null; then hostbuild; cd "$S"; fi
+        build
+
+        # rapikan isi paket
+        cd "$PKG"
+        rm -rf usr/share/info usr/share/doc usr/share/gtk-doc usr/share/locale
+        find . -name '*.la' -delete
+        if [ -z "$nostrip" ]; then
+            find . -type f | while read -r x; do
+                case "$(file -b "$x")" in
+                    ELF*executable*|ELF*shared\ object*) $TARGET-strip --strip-unneeded "$x" 2>/dev/null || true ;;
+                    current\ ar\ archive*) $TARGET-strip --strip-debug "$x" 2>/dev/null || true ;;
+                esac
+            done
+        fi
+        # header + library ikut ke sysroot agar paket berikutnya bisa memakainya
+        cp -a "$PKG/." "$TCSYS/"
+
+        local isz; isz=$(du -sb "$PKG" | cut -f1)
+        mkdir -p "$PKG/.spk"
+        cat > "$PKG/.spk/info" <<EOF
+name=$name
+version=$version-$release
+desc=$desc
+license=$license
+deps=$deps
+size=$isz
+EOF
+        (cd "$PKG" && find . ! -path './.spk*' ! -type d | sed 's,^\.,,' | sort > .spk/files)
+        rm -f "$REPO/$name"-[0-9]*.spk
+        mksquashfs "$PKG" "$spk" -comp xz -b 256K -noappend -all-root -quiet
+        echo "  -> $(basename "$spk"): $(du -h "$spk" | cut -f1) (terpasang $(numfmt --to=iec "$isz"))"
+        touch "$stamp"
+    )
+}
+
+# --------------------------------------------------------------------------
+stage_index() {
+    log "INDEX repo"
+    [ -f "$KEYDIR/spk.key" ] || { echo "belum ada kunci: jalankan keygen" >&2; exit 1; }
+    local tmp; tmp=$(mktemp -d)
+    : > "$REPO/INDEX.new"
+    for f in "$REPO"/*.spk; do
+        [ -e "$f" ] || continue
+        unsquashfs -q -n -d "$tmp/x" "$f" .spk/info >/dev/null
+        # shellcheck disable=SC1091
+        ( . "$tmp/x/.spk/info"
+          printf 'P:%s\nV:%s\nT:%s\nL:%s\nD:%s\nI:%s\nS:%s\nH:%s\nF:%s\n\n' \
+            "$name" "$version" "$desc" "$license" "$deps" "$size" \
+            "$(stat -c %s "$f")" "$(sha256sum "$f" | cut -d' ' -f1)" "$(basename "$f")"
+        ) >> "$REPO/INDEX.new"
+        rm -rf "$tmp/x"
+    done
+    rm -rf "$tmp"
+    mv "$REPO/INDEX.new" "$REPO/INDEX"
+    openssl pkeyutl -sign -inkey "$KEYDIR/spk.key" -rawin -in "$REPO/INDEX" -out "$REPO/INDEX.sig"
+    echo "  $(grep -c '^P:' "$REPO/INDEX") paket, ditandatangani"
+}
+
+# --------------------------------------------------------------------------
+cmd=${1:-}; shift || true
+case "$cmd" in
+    toolchain) stage_toolchain ;;
+    keygen)    stage_keygen ;;
+    build)     stage_toolchain; for p in "$@"; do build_one "$p"; done; stage_index ;;
+    all)       stage_toolchain; for p in $(ls "$PORTS"); do build_one "$p"; done; stage_index ;;
+    index)     stage_index ;;
+    *) sed -n '2,10p' "$0"; exit 1 ;;
+esac

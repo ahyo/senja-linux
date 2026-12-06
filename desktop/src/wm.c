@@ -1,0 +1,1617 @@
+/* wm.c - window manager, compositor, menu bar, dock, Spotlight, main loop */
+#include "sde.h"
+#include <math.h>
+#include <poll.h>
+#include <time.h>
+#include <unistd.h>
+#include <signal.h>
+#include <dirent.h>
+#include <fcntl.h>
+#include <errno.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <sys/utsname.h>
+
+int S = 1, SCR_W, SCR_H;
+Theme T;
+Config CFG = { .dark = 0, .wallpaper = 0, .magnify = 1, .dock_size = 1, .clock24 = 1, .tz = 1 };
+char *g_clipboard;
+
+const char *TZ_NAMES[] = { "UTC", "WIB (UTC+7)", "WITA (UTC+8)", "WIT (UTC+9)", "Singapura (UTC+8)" };
+const char *TZ_VALUES[] = { "UTC0", "WIB-7", "WITA-8", "WIT-9", "SGT-8" };
+
+static Surface scene, wall;
+#define MAXWIN 64
+static Window *wins[MAXWIN];
+static int nwin, next_id = 1;
+static Rect dirty;
+static volatile int running = 1;
+static int cur_x, cur_y, cur_shape, headless;
+
+enum {
+    ACT_NONE, ACT_ABOUT, ACT_SETTINGS, ACT_MONITOR, ACT_LOGOUT, ACT_REBOOT, ACT_POWEROFF,
+    ACT_NEW_TERM, ACT_NEW_EDITOR, ACT_NEW_FILES, ACT_SPOTLIGHT, ACT_CLOSE_WIN, ACT_QUIT_APP,
+    ACT_MINIMIZE, ACT_ZOOM, ACT_HELP, ACT_WIN_BASE = 500
+};
+
+/* ------------------------------------------------------------ util */
+void wm_damage(Rect r) { dirty = rect_union(dirty, rect_isect(r, (Rect){ 0, 0, SCR_W, SCR_H })); }
+void wm_damage_all(void) { dirty = (Rect){ 0, 0, SCR_W, SCR_H }; }
+
+static Rect frame_rect(Window *w) { return (Rect){ w->x, w->y, w->w, w->h }; }
+static Rect shadow_rect(Window *w) { return (Rect){ w->x - SC(32), w->y - SC(24), w->w + SC(64), w->h + SC(64) }; }
+
+void wm_window_dirty(Window *w) { w->dirty = 1; if (!w->minimized) wm_damage(frame_rect(w)); }
+
+void wm_set_title(Window *w, const char *t)
+{
+    if (strcmp(w->title, t)) {
+        snprintf(w->title, sizeof w->title, "%s", t);
+        wm_damage((Rect){ w->x, w->y, w->w, TB_H });
+    }
+}
+
+Window *wm_focused(void)
+{
+    for (int i = nwin - 1; i >= 0; i--)
+        if (!wins[i]->minimized && !wins[i]->closing) return wins[i];
+    return NULL;
+}
+
+int wm_count_app(const AppClass *app)
+{
+    int n = 0;
+    for (int i = 0; i < nwin; i++) if (wins[i]->app == app && !wins[i]->closing) n++;
+    return n;
+}
+
+static int dock_base(void) { return CFG.dock_size == 0 ? SC(40) : CFG.dock_size == 1 ? SC(50) : SC(62); }
+static int dock_pad(void) { return SC(6); }
+static int dock_panel_h(void) { return dock_base() + 2 * dock_pad(); }
+
+Rect wm_work_area(void)
+{
+    int bottom = dock_panel_h() + SC(10);
+    return (Rect){ 0, MB_H, SCR_W, SCR_H - MB_H - bottom };
+}
+
+void clipboard_set(const char *t, int n)
+{
+    free(g_clipboard);
+    g_clipboard = malloc(n + 1);
+    if (!g_clipboard) return;
+    memcpy(g_clipboard, t, n);
+    g_clipboard[n] = 0;
+}
+
+int is_cmd(const Event *e) { return (e->mods & (MOD_CTRL | MOD_SUPER)) != 0; }
+
+void spawn_detached(const char *cmd)
+{
+    pid_t p = fork();
+    if (p == 0) {
+        setsid();
+        signal(SIGPIPE, SIG_DFL);
+        if (fork() == 0) {
+            execl("/bin/sh", "sh", "-c", cmd, (char *)NULL);
+            _exit(127);
+        }
+        _exit(0);
+    }
+    if (p > 0) waitpid(p, NULL, 0);
+}
+
+/* ------------------------------------------------------------ tema & config */
+void wm_apply_theme(void)
+{
+    if (CFG.dark) {
+        T = (Theme){ .dark = 1, .accent = HEX(0x0A84FF), .text = HEX(0xF2F2F7), .text2 = HEX(0x98989F),
+                     .bg = HEX(0x1E1E20), .bg2 = HEX(0x2A2A2D), .sep = ARGB(40, 255, 255, 255),
+                     .sel_text = HEX(0xFFFFFF), .tb = HEX(0x2E2E31), .tb_inactive = HEX(0x252527),
+                     .menubar = ARGB(140, 18, 18, 24), .menu_bg = ARGB(240, 42, 42, 46),
+                     .border = ARGB(110, 0, 0, 0) };
+    } else {
+        T = (Theme){ .dark = 0, .accent = HEX(0x0A7CFF), .text = HEX(0x1D1D1F), .text2 = HEX(0x6E6E73),
+                     .bg = HEX(0xFFFFFF), .bg2 = HEX(0xF4F4F6), .sep = ARGB(30, 0, 0, 0),
+                     .sel_text = HEX(0xFFFFFF), .tb = HEX(0xEBEAED), .tb_inactive = HEX(0xF5F5F6),
+                     .menubar = ARGB(165, 250, 250, 252), .menu_bg = ARGB(245, 246, 246, 248),
+                     .border = ARGB(55, 0, 0, 0) };
+    }
+    for (int i = 0; i < nwin; i++) wins[i]->dirty = 1;
+    wm_damage_all();
+}
+
+static void config_path(char *p, size_t n)
+{
+    const char *h = getenv("HOME");
+    snprintf(p, n, "%s/.config/senja/desktop.conf", h ? h : "/root");
+}
+
+static void config_load(void)
+{
+    char p[512], line[256];
+    config_path(p, sizeof p);
+    FILE *f = fopen(p, "r");
+    if (!f) return;
+    while (fgets(line, sizeof line, f)) {
+        int v;
+        char k[64];
+        if (sscanf(line, "%63[^=]=%d", k, &v) != 2) continue;
+        if (!strcmp(k, "dark")) CFG.dark = v;
+        else if (!strcmp(k, "wallpaper")) CFG.wallpaper = CLAMP(v, 0, WALLPAPER_COUNT - 1);
+        else if (!strcmp(k, "magnify")) CFG.magnify = v;
+        else if (!strcmp(k, "dock_size")) CFG.dock_size = CLAMP(v, 0, 2);
+        else if (!strcmp(k, "clock24")) CFG.clock24 = v;
+        else if (!strcmp(k, "tz")) CFG.tz = CLAMP(v, 0, TZ_COUNT - 1);
+    }
+    fclose(f);
+}
+
+void wm_config_save(void)
+{
+    char p[512];
+    config_path(p, sizeof p);
+    char d[512];
+    snprintf(d, sizeof d, "%s", p);
+    *strrchr(d, '/') = 0;
+    char *q = strrchr(d, '/');
+    if (q) { *q = 0; mkdir(d, 0755); *q = '/'; }
+    mkdir(d, 0755);
+    FILE *f = fopen(p, "w");
+    if (!f) return;
+    fprintf(f, "dark=%d\nwallpaper=%d\nmagnify=%d\ndock_size=%d\nclock24=%d\ntz=%d\n",
+            CFG.dark, CFG.wallpaper, CFG.magnify, CFG.dock_size, CFG.clock24, CFG.tz);
+    fclose(f);
+    setenv("TZ", TZ_VALUES[CFG.tz], 1);
+    tzset();
+    wm_damage((Rect){ 0, 0, SCR_W, MB_H });
+}
+
+void wm_set_wallpaper(int idx)
+{
+    CFG.wallpaper = idx;
+    render_wallpaper(&wall, idx);
+    wm_damage_all();
+}
+
+/* ------------------------------------------------------------ jendela */
+static void apply_size(Window *w)
+{
+    surf_alloc(&w->surf, w->w, MAX(w->h - TB_H, 1));
+    if (w->app->resize) w->app->resize(w);
+    w->dirty = 1;
+}
+
+Window *wm_open(const AppClass *app, int cw, int ch)
+{
+    if (nwin >= MAXWIN) return NULL;
+    Window *w = calloc(1, sizeof *w);
+    if (!w) return NULL;
+    Rect wa = wm_work_area();
+    w->id = next_id++;
+    w->app = app;
+    w->w = MIN(cw, wa.w - SC(20));
+    w->h = MIN(ch + TB_H, wa.h - SC(10));
+    w->min_w = SC(320);
+    w->min_h = SC(200);
+    int k = nwin % 6;
+    w->x = CLAMP((SCR_W - w->w) / 2 + (k - 2) * SC(28), 0, MAX(SCR_W - w->w, 0));
+    w->y = CLAMP(wa.y + (wa.h - w->h) / 3 + (k - 2) * SC(24), MB_H, MAX(wa.y + wa.h - w->h, MB_H));
+    snprintf(w->title, sizeof w->title, "%s", app->name);
+    surf_alloc(&w->surf, w->w, w->h - TB_H);
+    w->dirty = 1;
+    wins[nwin++] = w;
+    wm_damage(shadow_rect(w));
+    wm_damage((Rect){ 0, 0, SCR_W, MB_H });
+    return w;
+}
+
+void wm_focus(Window *w)
+{
+    int idx = -1;
+    for (int i = 0; i < nwin; i++) if (wins[i] == w) idx = i;
+    if (idx < 0) return;
+    Window *prev = wm_focused();
+    w->minimized = 0;
+    memmove(&wins[idx], &wins[idx + 1], (nwin - idx - 1) * sizeof *wins);
+    wins[nwin - 1] = w;
+    if (prev && prev != w) wm_damage(shadow_rect(prev));
+    wm_damage(shadow_rect(w));
+    wm_damage((Rect){ 0, 0, SCR_W, MB_H });
+    wm_damage((Rect){ 0, SCR_H - dock_panel_h() * 2, SCR_W, dock_panel_h() * 2 });
+}
+
+void wm_close(Window *w, int force)
+{
+    if (w->closing) return;
+    if (!force && w->app->close && !w->app->close(w)) return;
+    w->closing = 1;
+    wm_damage(shadow_rect(w));
+    wm_damage((Rect){ 0, 0, SCR_W, MB_H });
+    wm_damage((Rect){ 0, SCR_H - dock_panel_h() * 2, SCR_W, dock_panel_h() * 2 });
+}
+
+static void reap(void)
+{
+    for (int i = 0; i < nwin; i++) {
+        Window *w = wins[i];
+        if (!w->closing) continue;
+        if (w->app->destroy) w->app->destroy(w);
+        surf_free(&w->surf);
+        memmove(&wins[i], &wins[i + 1], (nwin - i - 1) * sizeof *wins);
+        nwin--;
+        i--;
+        free(w);
+    }
+}
+
+static void minimize(Window *w)
+{
+    w->minimized = 1;
+    wm_damage(shadow_rect(w));
+    wm_damage((Rect){ 0, 0, SCR_W, MB_H });
+    wm_damage((Rect){ 0, SCR_H - dock_panel_h() * 2, SCR_W, dock_panel_h() * 2 });
+}
+
+static void zoom(Window *w)
+{
+    wm_damage(shadow_rect(w));
+    if (w->maximized) {
+        w->x = w->saved.x; w->y = w->saved.y; w->w = w->saved.w; w->h = w->saved.h;
+        w->maximized = 0;
+    } else {
+        w->saved = frame_rect(w);
+        Rect wa = wm_work_area();
+        w->x = wa.x + SC(4); w->y = wa.y + SC(4); w->w = wa.w - SC(8); w->h = wa.h - SC(4);
+        w->maximized = 1;
+    }
+    apply_size(w);
+    wm_damage(shadow_rect(w));
+}
+
+static Window *win_at(int x, int y, int margin)
+{
+    for (int i = nwin - 1; i >= 0; i--) {
+        Window *w = wins[i];
+        if (w->minimized || w->closing) continue;
+        if (rect_has(rect_inflate(frame_rect(w), margin), x, y)) return w;
+    }
+    return NULL;
+}
+
+/* ------------------------------------------------------------ dock */
+typedef struct { int kind; int icon; const char *name; const AppClass *app; Window *win; } DockDef;
+enum { DK_APP, DK_SEARCH, DK_MIN };
+
+static const DockDef DOCK[] = {
+    { DK_SEARCH, IC_SEARCH, "Pencarian", NULL, NULL },
+    { DK_APP, IC_FILES, "Berkas", &APP_FILES, NULL },
+    { DK_APP, IC_TERMINAL, "Terminal", &APP_TERMINAL, NULL },
+    { DK_APP, IC_CODE, "Kode", &APP_EDITOR, NULL },
+    { DK_APP, IC_MONITOR, "Monitor Aktivitas", &APP_MONITOR, NULL },
+    { DK_APP, IC_SETTINGS, "Pengaturan", &APP_SETTINGS, NULL },
+};
+
+typedef struct { DockDef def; float cx; int x, y, size; } DockSlot;
+static DockSlot slots[32];
+static int nslots, dock_hover = -1, dock_in;
+static Rect dock_panel;
+
+static Rect dock_zone(void)
+{
+    int b = dock_base();
+    int h = dock_panel_h() + b + SC(48);
+    return (Rect){ 0, SCR_H - h, SCR_W, h };
+}
+
+static void dock_layout(void)
+{
+    int b = dock_base(), gap = SC(8), pad = dock_pad();
+    nslots = 0;
+    for (int i = 0; i < COUNT(DOCK); i++) slots[nslots++].def = DOCK[i];
+    int napps = nslots;
+    for (int i = 0; i < nwin && nslots < COUNT(slots); i++)
+        if (wins[i]->minimized && !wins[i]->closing)
+            slots[nslots++].def = (DockDef){ DK_MIN, -1, wins[i]->title, NULL, wins[i] };
+    int sepw = nslots > napps ? SC(14) : 0;
+    /* posisi dasar (tanpa perbesaran) */
+    int total = nslots * b + (nslots - 1) * gap + sepw;
+    int x = (SCR_W - total) / 2;
+    for (int i = 0; i < nslots; i++) {
+        if (i == napps) x += sepw;
+        slots[i].cx = x + b / 2.f;
+        x += b + gap;
+    }
+    /* perbesaran ala dock */
+    float range = b * 2.6f;
+    int mag = CFG.magnify && dock_in;
+    total = 0;
+    for (int i = 0; i < nslots; i++) {
+        float f = 0;
+        if (mag) {
+            float d = fabsf(cur_x - slots[i].cx);
+            if (d < range) f = (cosf(d / range * (float)M_PI) + 1) / 2;
+        }
+        slots[i].size = (int)(b * (1 + 0.55f * f));
+        total += slots[i].size;
+    }
+    total += (nslots - 1) * gap + sepw;
+    x = (SCR_W - total) / 2;
+    int base_y = SCR_H - SC(6) - pad;
+    for (int i = 0; i < nslots; i++) {
+        if (i == napps) x += sepw;
+        slots[i].x = x;
+        slots[i].y = base_y - slots[i].size;
+        x += slots[i].size + gap;
+    }
+    dock_panel = (Rect){ (SCR_W - total) / 2 - pad * 2, SCR_H - SC(6) - dock_panel_h(), total + pad * 4, dock_panel_h() };
+}
+
+static void draw_dock(void)
+{
+    if (rect_empty(rect_isect(gfx_get_clip(), dock_zone()))) return;
+    dock_layout();
+    Rect p = dock_panel;
+    int r = SC(18);
+    draw_shadow(&scene, p.x, p.y, p.w, p.h, r, SC(18), 60);
+    fill_rrect(&scene, p.x, p.y, p.w, p.h, r, T.dark ? ARGB(150, 40, 40, 46) : ARGB(110, 255, 255, 255));
+    stroke_rrect(&scene, p.x, p.y, p.w, p.h, r, T.dark ? ARGB(70, 255, 255, 255) : ARGB(120, 255, 255, 255));
+    int napps = COUNT(DOCK);
+    if (nslots > napps) {
+        int sx = slots[napps].x - SC(11);
+        fill_rect(&scene, sx, p.y + SC(10), 1, p.h - SC(20), T.dark ? ARGB(70, 255, 255, 255) : ARGB(60, 0, 0, 0));
+    }
+    for (int i = 0; i < nslots; i++) {
+        DockSlot *s = &slots[i];
+        if (s->def.kind == DK_MIN) {
+            Window *w = s->def.win;
+            int sz = s->size, tw = sz, th = sz * 3 / 4;
+            if (w->w * th > w->h * tw) th = tw * w->h / w->w; else tw = th * w->w / w->h;
+            int tx = s->x + (sz - tw) / 2, ty = s->y + (sz - th) / 2;
+            fill_rect(&scene, tx, ty, tw, MAX(th * TB_H / w->h, 2), T.tb);
+            blit_scaled(&scene, tx, ty + th * TB_H / w->h, tw, th - th * TB_H / w->h, &w->surf, 255);
+            stroke_rrect(&scene, tx - 1, ty - 1, tw + 2, th + 2, SC(2), ARGB(80, 0, 0, 0));
+        } else {
+            draw_icon(&scene, s->def.icon, s->x, s->y, s->size);
+        }
+        if (s->def.kind == DK_APP && wm_count_app(s->def.app))
+            fill_circle(&scene, s->x + s->size / 2.f, p.y + p.h - SC(3), SC(2), T.dark ? HEX(0xE5E5EA) : HEX(0x3A3A3C));
+    }
+    if (dock_hover >= 0 && dock_hover < nslots) {
+        DockSlot *s = &slots[dock_hover];
+        const char *name = s->def.name;
+        int tw = text_width(FONT_UI, SC(13), name) + SC(20), th = SC(26);
+        int tx = CLAMP(s->x + s->size / 2 - tw / 2, SC(4), SCR_W - tw - SC(4)), ty = s->y - th - SC(10);
+        draw_shadow(&scene, tx, ty, tw, th, SC(6), SC(8), 50);
+        fill_rrect(&scene, tx, ty, tw, th, SC(6), T.menu_bg);
+        stroke_rrect(&scene, tx, ty, tw, th, SC(6), T.border);
+        text_draw_center(&scene, FONT_UI, SC(13), (Rect){ tx, ty, tw, th }, name, T.text);
+    }
+}
+
+static int dock_hit(int x, int y)
+{
+    dock_layout();
+    if (!rect_has(rect_inflate(dock_panel, SC(2)), x, y) && y < dock_panel.y - dock_base()) return -1;
+    for (int i = 0; i < nslots; i++)
+        if (x >= slots[i].x - SC(4) && x < slots[i].x + slots[i].size + SC(4) && y >= slots[i].y - SC(4) && y < SCR_H)
+            return i;
+    return -1;
+}
+
+static void app_launch(const AppClass *app)
+{
+    const char *home = getenv("HOME");
+    if (app == &APP_FILES) files_open(home);
+    else if (app == &APP_TERMINAL) terminal_open(home, NULL);
+    else if (app == &APP_EDITOR) editor_open(NULL);
+    else if (app == &APP_MONITOR) monitor_open();
+    else if (app == &APP_SETTINGS) settings_open();
+    else if (app == &APP_ABOUT) about_open();
+}
+
+static void app_activate(const AppClass *app)
+{
+    /* bila sudah ada jendela, fokuskan yang terakhir; bila tidak, buka baru */
+    for (int i = nwin - 1; i >= 0; i--)
+        if (wins[i]->app == app && !wins[i]->closing) {
+            if (wm_focused() == wins[i] && !wins[i]->minimized) { minimize(wins[i]); return; }
+            wm_focus(wins[i]);
+            return;
+        }
+    app_launch(app);
+}
+
+static void dock_click(int i)
+{
+    DockSlot *s = &slots[i];
+    if (s->def.kind == DK_SEARCH) wm_spotlight();
+    else if (s->def.kind == DK_MIN) wm_focus(s->def.win);
+    else app_activate(s->def.app);
+}
+
+/* ------------------------------------------------------------ menu */
+static Menu menus[12];
+static Rect menu_rects[12];
+static int nmenus, menu_open = -1, menu_hover = -1;
+static Rect status_search;
+
+static void menu_add(Menu *m, const char *label, const char *sc, int act, int flags)
+{
+    if (m->n >= COUNT(m->items)) return;
+    m->items[m->n++] = (MenuItem){ label, sc, act, flags };
+}
+
+static void build_menus(void)
+{
+    nmenus = 0;
+    Window *f = wm_focused();
+    Menu *m = &menus[nmenus++];
+    *m = (Menu){ .title = "" };
+    menu_add(m, "Tentang Senja Linux", NULL, ACT_ABOUT, 0);
+    menu_add(m, NULL, NULL, 0, MI_SEP);
+    menu_add(m, "Pengaturan Sistem\xE2\x80\xA6", NULL, ACT_SETTINGS, 0);
+    menu_add(m, "Monitor Aktivitas", NULL, ACT_MONITOR, 0);
+    menu_add(m, NULL, NULL, 0, MI_SEP);
+    menu_add(m, "Keluar ke Konsol", NULL, ACT_LOGOUT, 0);
+    menu_add(m, "Mulai Ulang", NULL, ACT_REBOOT, 0);
+    menu_add(m, "Matikan", NULL, ACT_POWEROFF, 0);
+
+    m = &menus[nmenus++];
+    *m = (Menu){ .title = f ? f->app->name : "Senja" };
+    menu_add(m, "Tentang Senja", NULL, ACT_ABOUT, 0);
+    menu_add(m, NULL, NULL, 0, MI_SEP);
+    menu_add(m, "Pencarian", "Alt+Spasi", ACT_SPOTLIGHT, 0);
+    if (f) {
+        menu_add(m, NULL, NULL, 0, MI_SEP);
+        menu_add(m, "Keluar dari Aplikasi", "Super+Q", ACT_QUIT_APP, 0);
+    }
+
+    if (f && f->app->menus) {
+        nmenus += f->app->menus(f, &menus[nmenus], COUNT(menus) - nmenus - 2);
+    } else {
+        m = &menus[nmenus++];
+        *m = (Menu){ .title = "Berkas" };
+        menu_add(m, "Jendela Terminal Baru", "Super+Enter", ACT_NEW_TERM, 0);
+        menu_add(m, "Dokumen Kode Baru", NULL, ACT_NEW_EDITOR, 0);
+        menu_add(m, "Jendela Berkas Baru", "Super+E", ACT_NEW_FILES, 0);
+    }
+
+    m = &menus[nmenus++];
+    *m = (Menu){ .title = "Jendela" };
+    menu_add(m, "Minimalkan", "Super+M", ACT_MINIMIZE, f ? 0 : MI_DISABLED);
+    menu_add(m, "Perbesar", NULL, ACT_ZOOM, f ? 0 : MI_DISABLED);
+    menu_add(m, "Tutup Jendela", "Super+W", ACT_CLOSE_WIN, f ? 0 : MI_DISABLED);
+    if (nwin) menu_add(m, NULL, NULL, 0, MI_SEP);
+    for (int i = 0; i < nwin && m->n < COUNT(m->items); i++)
+        if (!wins[i]->closing)
+            menu_add(m, wins[i]->title, NULL, ACT_WIN_BASE + i, wins[i] == f ? MI_CHECKED : 0);
+
+    m = &menus[nmenus++];
+    *m = (Menu){ .title = "Bantuan" };
+    menu_add(m, "Panduan Senja Linux", NULL, ACT_HELP, 0);
+}
+
+static int menu_item_h(const MenuItem *it) { return it->flags & MI_SEP ? SC(9) : SC(24); }
+
+static Rect menu_box(int mi)
+{
+    Menu *m = &menus[mi];
+    int w = SC(200), h = SC(10);
+    for (int i = 0; i < m->n; i++) {
+        MenuItem *it = &m->items[i];
+        if (!(it->flags & MI_SEP)) {
+            int iw = text_width(FONT_UI, SC(13), it->label) + SC(56);
+            if (it->shortcut) iw += text_width(FONT_UI, SC(13), it->shortcut) + SC(24);
+            w = MAX(w, iw);
+        }
+        h += menu_item_h(it);
+    }
+    int x = MIN(menu_rects[mi].x, SCR_W - w - SC(4));
+    return (Rect){ x, MB_H + SC(2), w, h };
+}
+
+static void draw_menu(void)
+{
+    if (menu_open < 0) return;
+    Rect b = menu_box(menu_open);
+    Menu *m = &menus[menu_open];
+    draw_shadow(&scene, b.x, b.y, b.w, b.h, SC(8), SC(20), 70);
+    fill_rrect(&scene, b.x, b.y, b.w, b.h, SC(8), T.menu_bg);
+    stroke_rrect(&scene, b.x, b.y, b.w, b.h, SC(8), T.border);
+    int y = b.y + SC(5);
+    for (int i = 0; i < m->n; i++) {
+        MenuItem *it = &m->items[i];
+        int h = menu_item_h(it);
+        if (it->flags & MI_SEP) {
+            fill_rect(&scene, b.x + SC(10), y + h / 2, b.w - SC(20), 1, T.sep);
+        } else {
+            int hot = i == menu_hover && !(it->flags & MI_DISABLED);
+            if (hot) fill_rrect(&scene, b.x + SC(5), y, b.w - SC(10), h, SC(5), T.accent);
+            u32 c = (it->flags & MI_DISABLED) ? T.text2 : hot ? T.sel_text : T.text;
+            if (it->flags & MI_CHECKED) text_draw_mid(&scene, FONT_UI, SC(13), b.x + SC(12), y, h, "\xE2\x9C\x93", c);
+            text_draw_fit(&scene, FONT_UI, SC(13), b.x + SC(28), y, h, b.w - SC(40), it->label, c);
+            if (it->shortcut) {
+                int sw = text_width(FONT_UI, SC(12), it->shortcut);
+                text_draw_mid(&scene, FONT_UI, SC(12), b.x + b.w - SC(16) - sw, y, h, it->shortcut, hot ? c : T.text2);
+            }
+        }
+        y += h;
+    }
+}
+
+static int menu_item_at(int mi, int x, int y)
+{
+    Rect b = menu_box(mi);
+    if (!rect_has(b, x, y)) return -1;
+    int yy = b.y + SC(5);
+    for (int i = 0; i < menus[mi].n; i++) {
+        int h = menu_item_h(&menus[mi].items[i]);
+        if (y >= yy && y < yy + h) return (menus[mi].items[i].flags & (MI_SEP | MI_DISABLED)) ? -1 : i;
+        yy += h;
+    }
+    return -1;
+}
+
+static void menu_close(void)
+{
+    if (menu_open >= 0) {
+        wm_damage(rect_inflate(menu_box(menu_open), SC(24)));
+        wm_damage((Rect){ 0, 0, SCR_W, MB_H });
+    }
+    menu_open = -1;
+    menu_hover = -1;
+}
+
+static void menu_show(int mi)
+{
+    if (mi == menu_open) return;
+    menu_close();
+    menu_open = mi;
+    menu_hover = -1;
+    wm_damage(rect_inflate(menu_box(mi), SC(24)));
+    wm_damage((Rect){ 0, 0, SCR_W, MB_H });
+}
+
+static void do_action(int act);
+
+static void draw_status_icons(int *xr)
+{
+    int x = *xr, cy = MB_H / 2;
+    u32 c = T.text;
+    /* jam */
+    time_t t = time(NULL);
+    struct tm tm;
+    localtime_r(&t, &tm);
+    static const char *days[] = { "Min", "Sen", "Sel", "Rab", "Kam", "Jum", "Sab" };
+    static const char *mons[] = { "Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des" };
+    char buf[64];
+    if (CFG.clock24) snprintf(buf, sizeof buf, "%s %d %s  %02d.%02d", days[tm.tm_wday], tm.tm_mday, mons[tm.tm_mon], tm.tm_hour, tm.tm_min);
+    else snprintf(buf, sizeof buf, "%s %d %s  %d.%02d %s", days[tm.tm_wday], tm.tm_mday, mons[tm.tm_mon],
+                  tm.tm_hour % 12 ? tm.tm_hour % 12 : 12, tm.tm_min, tm.tm_hour < 12 ? "AM" : "PM");
+    int w = text_width(FONT_UI, SC(13), buf);
+    x -= w;
+    text_draw_mid(&scene, FONT_UI, SC(13), x, 0, MB_H, buf, c);
+    x -= SC(18);
+
+    /* pencarian */
+    status_search = (Rect){ x - SC(14), 0, SC(20), MB_H };
+    stroke_circle(&scene, x - SC(6), cy - SC(1), SC(4.5), SC(1.6), c);
+    draw_line(&scene, x - SC(2.5), cy + SC(2.5), x + SC(1), cy + SC(6), SC(1.8), c);
+    x -= SC(30);
+
+    /* baterai (bila ada) */
+    FILE *f = fopen("/sys/class/power_supply/BAT0/capacity", "r");
+    if (!f) f = fopen("/sys/class/power_supply/BAT1/capacity", "r");
+    if (f) {
+        int cap = 0;
+        if (fscanf(f, "%d", &cap) != 1) cap = 0;
+        fclose(f);
+        snprintf(buf, sizeof buf, "%d%%", cap);
+        int tw = text_width(FONT_UI, SC(12), buf);
+        int bw = SC(22), bh = SC(11);
+        x -= bw;
+        stroke_rrect(&scene, x, cy - bh / 2, bw, bh, SC(3), ALPHA(c, 160));
+        fill_rect(&scene, x + bw, cy - SC(2), SC(2), SC(4), ALPHA(c, 160));
+        fill_rrect(&scene, x + SC(2), cy - bh / 2 + SC(2), MAX((bw - SC(4)) * cap / 100, 1), bh - SC(4), SC(1),
+                   cap <= 15 ? HEX(0xFF453A) : c);
+        x -= tw + SC(5);
+        text_draw_mid(&scene, FONT_UI, SC(12), x, 0, MB_H, buf, c);
+        x -= SC(16);
+    }
+
+    /* jaringan */
+    int up = 0;
+    DIR *d = opendir("/sys/class/net");
+    if (d) {
+        struct dirent *e;
+        while ((e = readdir(d))) {
+            if (e->d_name[0] == '.' || !strcmp(e->d_name, "lo")) continue;
+            char p[300], st[16] = "";
+            snprintf(p, sizeof p, "/sys/class/net/%s/operstate", e->d_name);
+            FILE *g = fopen(p, "r");
+            if (g) { if (fscanf(g, "%15s", st) != 1) st[0] = 0; fclose(g); }
+            if (!strcmp(st, "up")) up = 1;
+        }
+        closedir(d);
+    }
+    /* ikon: tiga busur seperti sinyal */
+    float ix = x - SC(8), iy = cy + SC(5);
+    u32 nc = up ? c : ALPHA(c, 90);
+    fill_circle(&scene, ix, iy, SC(1.6), nc);
+    for (int i = 1; i <= 2; i++) {
+        float r = SC(4.5f) * i;
+        for (float a = -2.35f; a <= -0.79f; a += 0.06f)
+            fill_circle(&scene, ix + cosf(a) * r, iy + sinf(a) * r, SC(0.9f), nc);
+    }
+    x -= SC(26);
+    *xr = x;
+}
+
+static void draw_menubar(void)
+{
+    if (rect_empty(rect_isect(gfx_get_clip(), (Rect){ 0, 0, SCR_W, MB_H }))) return;
+    build_menus();
+    fill_rect(&scene, 0, 0, SCR_W, MB_H, T.menubar);
+    fill_rect(&scene, 0, MB_H - 1, SCR_W, 1, T.dark ? ARGB(60, 0, 0, 0) : ARGB(25, 0, 0, 0));
+    int x = SC(10);
+    for (int i = 0; i < nmenus; i++) {
+        int font = i == 1 ? FONT_UI_BOLD : FONT_UI;
+        int w = i == 0 ? SC(22) : text_width(font, SC(13), menus[i].title);
+        Rect r = { x, 0, w + SC(18), MB_H };
+        menu_rects[i] = r;
+        if (menu_open == i) fill_rrect(&scene, r.x, SC(3), r.w, MB_H - SC(6), SC(5), T.dark ? ARGB(60, 255, 255, 255) : ARGB(40, 0, 0, 0));
+        if (i == 0) draw_logo(&scene, r.x + r.w / 2.f, MB_H / 2.f, SC(7.5f), T.text);
+        else text_draw_mid(&scene, font, SC(13), x + SC(9), 0, MB_H, menus[i].title, T.text);
+        x += r.w;
+    }
+    int xr = SCR_W - SC(14);
+    draw_status_icons(&xr);
+}
+
+/* ------------------------------------------------------------ Spotlight */
+enum { R_APP, R_FILE, R_RUN, R_CALC };
+typedef struct { int kind, icon; char title[160], sub[300], path[512]; const AppClass *app; } Result;
+
+static struct {
+    int open;
+    InputBar in;
+    Result res[9];
+    int nres, sel;
+    char **files;
+    int nfiles;
+} SP;
+
+static void index_dir(const char *dir, int depth)
+{
+    if (depth > 5 || SP.nfiles >= 5000) return;
+    DIR *d = opendir(dir);
+    if (!d) return;
+    struct dirent *e;
+    while ((e = readdir(d)) && SP.nfiles < 5000) {
+        if (e->d_name[0] == '.') continue;
+        char p[1024];
+        snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
+        char **nf = realloc(SP.files, (SP.nfiles + 1) * sizeof *nf);
+        if (!nf) break;
+        SP.files = nf;
+        SP.files[SP.nfiles++] = strdup(p);
+        struct stat st;
+        if (e->d_type == DT_DIR || (e->d_type == DT_UNKNOWN && !stat(p, &st) && S_ISDIR(st.st_mode)))
+            index_dir(p, depth + 1);
+    }
+    closedir(d);
+}
+
+static int ci_contains(const char *h, const char *n)
+{
+    size_t ln = strlen(n);
+    if (!ln) return 1;
+    for (; *h; h++)
+        if (!strncasecmp(h, n, ln)) return 1;
+    return 0;
+}
+
+/* kalkulator kecil: + - * / % ^ ( ) */
+static const char *cp_;
+static int cerr;
+static double c_expr(void);
+static void c_ws(void) { while (*cp_ == ' ') cp_++; }
+static double c_atom(void)
+{
+    c_ws();
+    if (*cp_ == '(') { cp_++; double v = c_expr(); c_ws(); if (*cp_ == ')') cp_++; else cerr = 1; return v; }
+    if (*cp_ == '-') { cp_++; return -c_atom(); }
+    char *end;
+    double v = strtod(cp_, &end);
+    if (end == cp_) { cerr = 1; return 0; }
+    cp_ = end;
+    return v;
+}
+static double c_pow(void)
+{
+    double b = c_atom();
+    c_ws();
+    if (*cp_ == '^') { cp_++; return pow(b, c_pow()); }
+    return b;
+}
+static double c_term(void)
+{
+    double v = c_pow();
+    for (;;) {
+        c_ws();
+        char o = *cp_;
+        if (o != '*' && o != '/' && o != '%') return v;
+        cp_++;
+        double r = c_pow();
+        if (o == '*') v *= r; else if (o == '/') v /= r; else v = fmod(v, r);
+    }
+}
+static double c_expr(void)
+{
+    double v = c_term();
+    for (;;) {
+        c_ws();
+        char o = *cp_;
+        if (o != '+' && o != '-') return v;
+        cp_++;
+        double r = c_term();
+        v = o == '+' ? v + r : v - r;
+    }
+}
+
+static void spot_update(void)
+{
+    const char *q = SP.in.text;
+    SP.nres = 0;
+    SP.sel = 0;
+    /* kalkulator */
+    if (strpbrk(q, "0123456789") && strpbrk(q, "+-*/%^") && strspn(q, "0123456789.+-*/%^() ") == strlen(q)) {
+        cp_ = q; cerr = 0;
+        double v = c_expr();
+        c_ws();
+        if (!cerr && !*cp_ && isfinite(v)) {
+            Result *r = &SP.res[SP.nres++];
+            *r = (Result){ .kind = R_CALC, .icon = IC_SEARCH };
+            snprintf(r->title, sizeof r->title, "= %.12g", v);
+            snprintf(r->sub, sizeof r->sub, "Kalkulator \xE2\x80\x94 Enter untuk menyalin");
+            snprintf(r->path, sizeof r->path, "%.12g", v);
+        }
+    }
+    static const struct { const AppClass *app; int icon; const char *keys; } apps[] = {
+        { &APP_TERMINAL, IC_TERMINAL, "terminal shell konsol console" },
+        { &APP_EDITOR, IC_CODE, "kode code editor teks text ide" },
+        { &APP_FILES, IC_FILES, "berkas files finder folder" },
+        { &APP_MONITOR, IC_MONITOR, "monitor aktivitas activity proses task" },
+        { &APP_SETTINGS, IC_SETTINGS, "pengaturan settings preferensi wallpaper tema" },
+        { &APP_ABOUT, IC_ABOUT, "tentang about info sistem" },
+    };
+    for (int i = 0; i < COUNT(apps) && SP.nres < 9; i++)
+        if (*q && (ci_contains(apps[i].app->name, q) || ci_contains(apps[i].keys, q))) {
+            Result *r = &SP.res[SP.nres++];
+            *r = (Result){ .kind = R_APP, .icon = apps[i].icon, .app = apps[i].app };
+            snprintf(r->title, sizeof r->title, "%s", apps[i].app->name);
+            snprintf(r->sub, sizeof r->sub, "Aplikasi");
+        }
+    for (int i = 0; i < SP.nfiles && SP.nres < 7 && *q; i++) {
+        const char *base = strrchr(SP.files[i], '/');
+        base = base ? base + 1 : SP.files[i];
+        if (!ci_contains(base, q)) continue;
+        Result *r = &SP.res[SP.nres++];
+        *r = (Result){ .kind = R_FILE, .icon = -1 };
+        snprintf(r->title, sizeof r->title, "%s", base);
+        snprintf(r->sub, sizeof r->sub, "%s", SP.files[i]);
+        snprintf(r->path, sizeof r->path, "%s", SP.files[i]);
+    }
+    if (*q && SP.nres < 9) {
+        Result *r = &SP.res[SP.nres++];
+        *r = (Result){ .kind = R_RUN, .icon = IC_TERMINAL };
+        snprintf(r->title, sizeof r->title, "Jalankan \xE2\x80\x9C%s\xE2\x80\x9D", q);
+        snprintf(r->sub, sizeof r->sub, "Perintah di Terminal");
+        snprintf(r->path, sizeof r->path, "%s", q);
+    }
+}
+
+static Rect spot_box(void)
+{
+    int w = MIN(SC(640), SCR_W - SC(40));
+    int h = SC(56) + (SP.nres ? SC(8) + SP.nres * SC(44) : 0);
+    return (Rect){ (SCR_W - w) / 2, SCR_H / 5, w, h };
+}
+
+void wm_spotlight(void)
+{
+    if (SP.open) {
+        wm_damage(rect_inflate(spot_box(), SC(40)));
+        SP.open = 0;
+        return;
+    }
+    menu_close();
+    for (int i = 0; i < SP.nfiles; i++) free(SP.files[i]);
+    free(SP.files);
+    SP.files = NULL;
+    SP.nfiles = 0;
+    const char *h = getenv("HOME");
+    index_dir(h ? h : "/root", 0);
+    SP.open = 1;
+    inputbar_start(&SP.in, 0, "", "");
+    spot_update();
+    wm_damage(rect_inflate(spot_box(), SC(40)));
+}
+
+static void spot_run(int i)
+{
+    if (i < 0 || i >= SP.nres) return;
+    Result r = SP.res[i];
+    wm_spotlight();
+    if (r.kind == R_APP) app_launch(r.app);
+    else if (r.kind == R_FILE) open_path(r.path);
+    else if (r.kind == R_CALC) clipboard_set(r.path, (int)strlen(r.path));
+    else if (r.kind == R_RUN) {
+        char cmd[700];
+        snprintf(cmd, sizeof cmd, "%s", r.path);
+        terminal_open(getenv("HOME"), cmd);
+    }
+}
+
+static void draw_spotlight(void)
+{
+    if (!SP.open) return;
+    Rect b = spot_box();
+    int r = SC(14);
+    draw_shadow(&scene, b.x, b.y, b.w, b.h, r, SC(40), 110);
+    fill_rrect(&scene, b.x, b.y, b.w, b.h, r, T.dark ? ARGB(245, 38, 38, 42) : ARGB(248, 248, 248, 250));
+    stroke_rrect(&scene, b.x, b.y, b.w, b.h, r, T.border);
+    int cy = b.y + SC(28);
+    stroke_circle(&scene, b.x + SC(26), cy - SC(2), SC(8), SC(2.2f), T.text2);
+    draw_line(&scene, b.x + SC(32), cy + SC(4), b.x + SC(38), cy + SC(10), SC(2.6f), T.text2);
+    Rect ir = { b.x + SC(48), b.y, b.w - SC(60), SC(56) };
+    if (!SP.in.text[0]) text_draw_mid(&scene, FONT_UI, SC(22), ir.x, ir.y, ir.h, "Pencarian Senja", T.text2);
+    int tw = text_draw_mid(&scene, FONT_UI, SC(22), ir.x, ir.y, ir.h, SP.in.text, T.text);
+    int cx = ir.x + text_width_n(FONT_UI, SC(22), SP.in.text, SP.in.cur);
+    (void)tw;
+    fill_rect(&scene, cx + 1, ir.y + SC(16), SC(2), SC(26), T.accent);
+    if (!SP.nres) return;
+    fill_rect(&scene, b.x, b.y + SC(56), b.w, 1, T.sep);
+    int y = b.y + SC(60);
+    for (int i = 0; i < SP.nres; i++) {
+        Result *rs = &SP.res[i];
+        int hot = i == SP.sel;
+        if (hot) fill_rrect(&scene, b.x + SC(6), y, b.w - SC(12), SC(44), SC(8), T.accent);
+        if (rs->icon >= 0) draw_icon(&scene, rs->icon, b.x + SC(14), y + SC(6), SC(32));
+        else {
+            struct stat st;
+            int dir = !stat(rs->path, &st) && S_ISDIR(st.st_mode);
+            draw_file_icon(&scene, b.x + SC(14), y + SC(6), SC(32), dir, rs->title);
+        }
+        u32 tc = hot ? T.sel_text : T.text, sc = hot ? ARGB(200, 255, 255, 255) : T.text2;
+        text_draw_fit(&scene, FONT_UI_BOLD, SC(14), b.x + SC(56), y + SC(4), SC(20), b.w - SC(70), rs->title, tc);
+        text_draw_fit(&scene, FONT_UI, SC(12), b.x + SC(56), y + SC(22), SC(18), b.w - SC(70), rs->sub, sc);
+        y += SC(44);
+    }
+}
+
+static void spot_key(Event *e)
+{
+    Rect before = spot_box();
+    if (e->key == KEY_ESC) { wm_spotlight(); return; }
+    if (e->key == KEY_DOWN) SP.sel = MIN(SP.sel + 1, SP.nres - 1);
+    else if (e->key == KEY_UP) SP.sel = MAX(SP.sel - 1, 0);
+    else {
+        int r = inputbar_key(&SP.in, e);
+        if (r == 1) { spot_run(SP.sel); return; }
+        if (r == -1) { wm_spotlight(); return; }
+        spot_update();
+    }
+    wm_damage(rect_inflate(rect_union(before, spot_box()), SC(40)));
+}
+
+/* ------------------------------------------------------------ pengalih jendela (Alt+Tab) */
+static struct { int on, sel; } SW;
+
+static Window *switch_list(int i)
+{
+    int k = 0;
+    for (int j = nwin - 1; j >= 0; j--) {
+        if (wins[j]->closing) continue;
+        if (k++ == i) return wins[j];
+    }
+    return NULL;
+}
+
+static int switch_count(void)
+{
+    int n = 0;
+    for (int i = 0; i < nwin; i++) if (!wins[i]->closing) n++;
+    return n;
+}
+
+static Rect switch_box(void)
+{
+    int n = switch_count(), cell = SC(110);
+    int w = MAX(n * cell + SC(24), SC(200)), h = SC(150);
+    return (Rect){ (SCR_W - w) / 2, (SCR_H - h) / 2, w, h };
+}
+
+static int icon_of(const AppClass *a)
+{
+    return a == &APP_TERMINAL ? IC_TERMINAL : a == &APP_EDITOR ? IC_CODE : a == &APP_FILES ? IC_FILES
+         : a == &APP_MONITOR ? IC_MONITOR : a == &APP_SETTINGS ? IC_SETTINGS : IC_ABOUT;
+}
+
+static void draw_switcher(void)
+{
+    if (!SW.on) return;
+    Rect b = switch_box();
+    draw_shadow(&scene, b.x, b.y, b.w, b.h, SC(18), SC(30), 90);
+    fill_rrect(&scene, b.x, b.y, b.w, b.h, SC(18), T.dark ? ARGB(230, 40, 40, 44) : ARGB(225, 240, 240, 244));
+    int n = switch_count(), cell = SC(110);
+    int x = b.x + (b.w - n * cell) / 2;
+    for (int i = 0; i < n; i++) {
+        Window *w = switch_list(i);
+        int cx = x + i * cell;
+        if (i == SW.sel) fill_rrect(&scene, cx + SC(8), b.y + SC(14), cell - SC(16), cell - SC(10), SC(12), T.dark ? ARGB(70, 255, 255, 255) : ARGB(40, 0, 0, 0));
+        draw_icon(&scene, icon_of(w->app), cx + (cell - SC(72)) / 2, b.y + SC(24), SC(72));
+        if (i == SW.sel)
+            text_draw_fit(&scene, FONT_UI, SC(12), cx + SC(6), b.y + SC(116), SC(20), cell - SC(12), w->title, T.text);
+    }
+}
+
+/* ------------------------------------------------------------ kursor */
+static const char *CUR_ARROW_BM[] = {
+    "X           ", "XX          ", "X.X         ", "X..X        ", "X...X       ", "X....X      ",
+    "X.....X     ", "X......X    ", "X.......X   ", "X........X  ", "X.........X ", "X......XXXXX",
+    "X...X..X    ", "X..XX..X    ", "X.X  X..X   ", "XX   X..X   ", "X     X..X  ", "      X..X  ", "       XX   ",
+};
+static const char *CUR_TEXT_BM[] = {
+    "XXX.XXX", " XX.XX ", "   X   ", "   X   ", "   X   ", "   X   ", "   X   ", "   X   ",
+    "   X   ", "   X   ", "   X   ", "   X   ", "   X   ", " XX.XX ", "XXX.XXX",
+};
+static const char *CUR_HAND_BM[] = {
+    "    XX      ", "   X..X     ", "   X..X     ", "   X..X     ", "   X..XXX   ", "   X..X..XX ",
+    "XX X..X..X.X", "X..X.......X", "X...X......X", " X.........X", "  X........X", "  X.......X ",
+    "   X......X ", "   X.....X  ", "    XXXXXX  ",
+};
+
+static Rect cursor_rect(void)
+{
+    return (Rect){ cur_x - SC(8), cur_y - SC(8), SC(24), SC(28) };
+}
+
+static void draw_cursor(void)
+{
+    const char **bm = CUR_ARROW_BM;
+    int n = COUNT(CUR_ARROW_BM), ox = 0, oy = 0;
+    if (cur_shape == CUR_TEXT) { bm = CUR_TEXT_BM; n = COUNT(CUR_TEXT_BM); ox = 3; oy = 7; }
+    else if (cur_shape == CUR_HAND) { bm = CUR_HAND_BM; n = COUNT(CUR_HAND_BM); ox = 5; oy = 0; }
+    if (cur_shape == CUR_RESIZE) {
+        float x = cur_x, y = cur_y, d = SC(7);
+        for (int pass = 0; pass < 2; pass++) {
+            u32 c = pass ? HEX(0x000000) : HEX(0xFFFFFF);
+            float wd = pass ? SC(1.4f) : SC(3.4f);
+            draw_line(&scene, x - d, y - d, x + d, y + d, wd, c);
+            draw_line(&scene, x - d, y - d, x - d + SC(4), y - d, wd, c);
+            draw_line(&scene, x - d, y - d, x - d, y - d + SC(4), wd, c);
+            draw_line(&scene, x + d, y + d, x + d - SC(4), y + d, wd, c);
+            draw_line(&scene, x + d, y + d, x + d, y + d - SC(4), wd, c);
+        }
+        return;
+    }
+    for (int y = 0; y < n; y++)
+        for (int x = 0; bm[y][x]; x++) {
+            char ch = bm[y][x];
+            if (ch == ' ') continue;
+            u32 c = (ch == 'X') ? (cur_shape == CUR_TEXT ? HEX(0x000000) : HEX(0xFFFFFF)) : (cur_shape == CUR_TEXT ? HEX(0xFFFFFF) : HEX(0x000000));
+            fill_rect(&scene, cur_x + (x - ox) * S, cur_y + (y - oy) * S, S, S, c);
+        }
+}
+
+/* ------------------------------------------------------------ gambar jendela */
+static int light_hover_win = -1;
+
+static void draw_window(Window *w, int active)
+{
+    Rect fr = frame_rect(w);
+    if (rect_empty(rect_isect(shadow_rect(w), gfx_get_clip()))) return;
+    draw_shadow_off(&scene, w->x, w->y, w->w, w->h, WIN_R, active ? SC(30) : SC(20), active ? 85 : 50, SC(8));
+    draw_shadow(&scene, w->x, w->y, w->w, w->h, WIN_R, SC(3), 40);
+    u32 tb = w->tb_color ? w->tb_color : (active ? T.tb : T.tb_inactive);
+    fill_rrect(&scene, fr.x, fr.y, fr.w, fr.h, WIN_R, tb);
+    blit_rounded(&scene, w->x, w->y + TB_H, &w->surf, 0, WIN_R);
+    fill_rect(&scene, w->x, w->y + TB_H - 1, w->w, 1, w->tb_dark || T.dark ? ARGB(90, 0, 0, 0) : ARGB(28, 0, 0, 0));
+    stroke_rrect(&scene, fr.x, fr.y, fr.w, fr.h, WIN_R, T.border);
+    if (T.dark) stroke_rrect(&scene, fr.x + 1, fr.y + 1, fr.w - 2, fr.h - 2, WIN_R - 1, ARGB(22, 255, 255, 255));
+
+    /* lampu jendela: tutup, minimalkan, perbesar */
+    static const u32 cols[3] = { 0xFF5F57, 0xFEBC2E, 0x28C840 };
+    int hover = light_hover_win == w->id;
+    for (int i = 0; i < 3; i++) {
+        float cx = w->x + SC(20) + i * SC(20), cy = w->y + TB_H / 2.f;
+        u32 c = (active || hover) ? HEX(cols[i]) : (T.dark || w->tb_dark ? HEX(0x4A4A4E) : HEX(0xD3D3D6));
+        fill_circle(&scene, cx, cy, SC(6.2f), c);
+        stroke_circle(&scene, cx, cy, SC(6.0f), 1, ARGB(40, 0, 0, 0));
+        if (hover) {
+            u32 g = ARGB(170, 60, 0, 0);
+            float d = SC(2.6f);
+            if (i == 0) { draw_line(&scene, cx - d, cy - d, cx + d, cy + d, SC(1.3f), g); draw_line(&scene, cx - d, cy + d, cx + d, cy - d, SC(1.3f), g); }
+            if (i == 1) draw_line(&scene, cx - SC(3.4f), cy, cx + SC(3.4f), cy, SC(1.4f), ARGB(170, 90, 50, 0));
+            if (i == 2) { draw_line(&scene, cx - SC(3.4f), cy, cx + SC(3.4f), cy, SC(1.4f), ARGB(170, 0, 70, 0)); draw_line(&scene, cx, cy - SC(3.4f), cx, cy + SC(3.4f), SC(1.4f), ARGB(170, 0, 70, 0)); }
+        }
+    }
+    u32 tc = w->tb_dark ? HEX(0xF2F2F7) : T.text;
+    if (!active) tc = ALPHA(tc, 120);
+    int tw = text_width(FONT_UI_BOLD, SC(13), w->title);
+    int maxw = w->w - SC(150);
+    int tx = w->x + (w->w - MIN(tw, maxw)) / 2;
+    if (maxw > SC(30)) text_draw_fit(&scene, FONT_UI_BOLD, SC(13), MAX(tx, w->x + SC(80)), w->y, TB_H, maxw, w->title, tc);
+}
+
+static void render(void)
+{
+    /* isi jendela yang kotor digambar ulang oleh aplikasinya */
+    for (int i = 0; i < nwin; i++) {
+        Window *w = wins[i];
+        if (w->dirty && !w->closing) {
+            gfx_noclip(&w->surf);
+            if (w->app->draw) w->app->draw(w);
+            w->dirty = 0;
+            if (!w->minimized) wm_damage(frame_rect(w));
+        }
+    }
+    Rect d = rect_isect(dirty, (Rect){ 0, 0, SCR_W, SCR_H });
+    dirty = (Rect){ 0 };
+    if (rect_empty(d)) return;
+    gfx_clip(d);
+    blit(&scene, d.x, d.y, &wall, d.x, d.y, d.w, d.h);
+    Window *f = wm_focused();
+    for (int i = 0; i < nwin; i++)
+        if (!wins[i]->minimized && !wins[i]->closing) draw_window(wins[i], wins[i] == f);
+    draw_dock();
+    draw_menubar();
+    draw_menu();
+    draw_switcher();
+    draw_spotlight();
+    draw_cursor();
+    if (!headless) fb_present(&scene, d);
+}
+
+/* ------------------------------------------------------------ aksi */
+static void do_action(int act)
+{
+    Window *f = wm_focused();
+    if (act >= 1000) { if (f && f->app->action) f->app->action(f, act); return; }
+    if (act >= ACT_WIN_BASE) { int i = act - ACT_WIN_BASE; if (i < nwin) wm_focus(wins[i]); return; }
+    switch (act) {
+    case ACT_ABOUT: about_open(); break;
+    case ACT_SETTINGS: app_activate(&APP_SETTINGS); break;
+    case ACT_MONITOR: app_activate(&APP_MONITOR); break;
+    case ACT_SPOTLIGHT: wm_spotlight(); break;
+    case ACT_NEW_TERM: terminal_open(getenv("HOME"), NULL); break;
+    case ACT_NEW_EDITOR: editor_open(NULL); break;
+    case ACT_NEW_FILES: files_open(getenv("HOME")); break;
+    case ACT_HELP: editor_open("/usr/share/senja/PANDUAN.txt"); break;
+    case ACT_CLOSE_WIN: if (f) wm_close(f, 0); break;
+    case ACT_MINIMIZE: if (f) minimize(f); break;
+    case ACT_ZOOM: if (f) zoom(f); break;
+    case ACT_QUIT_APP:
+        if (f) { const AppClass *a = f->app; for (int i = 0; i < nwin; i++) if (wins[i]->app == a) wm_close(wins[i], 0); }
+        break;
+    case ACT_LOGOUT: wm_quit(); break;
+    case ACT_REBOOT: sync(); spawn_detached("reboot"); break;
+    case ACT_POWEROFF: sync(); spawn_detached("poweroff"); break;
+    }
+}
+
+void wm_quit(void) { running = 0; }
+
+void open_path(const char *path)
+{
+    struct stat st;
+    if (stat(path, &st)) return;
+    if (S_ISDIR(st.st_mode)) { files_open(path); return; }
+    /* ELF yang bisa dieksekusi -> jalankan di terminal */
+    FILE *f = fopen(path, "rb");
+    char magic[4] = { 0 };
+    if (f) { if (fread(magic, 1, 4, f) != 4) magic[0] = 0; fclose(f); }
+    if (!memcmp(magic, "\x7f" "ELF", 4) && (st.st_mode & 0111)) {
+        char dir[512], cmd[1100];
+        snprintf(dir, sizeof dir, "%s", path);
+        char *sl = strrchr(dir, '/');
+        if (sl) *sl = 0;
+        snprintf(cmd, sizeof cmd, "'%s'", path);
+        terminal_open(dir[0] ? dir : "/", cmd);
+        return;
+    }
+    editor_open(path);
+}
+
+/* ------------------------------------------------------------ input */
+enum { DR_NONE, DR_MOVE, DR_RESIZE, DR_CONTENT };
+static struct { int mode; Window *w; int ox, oy, edges; Rect start; int sx, sy; } DR;
+static long last_click_t;
+static int last_click_x, last_click_y, click_count;
+
+static int resize_edges(Window *w, int x, int y)
+{
+    if (w->maximized) return 0;
+    int m = SC(5), e = 0;
+    if (x < w->x + m) e |= 1;
+    if (x >= w->x + w->w - m) e |= 2;
+    if (y >= w->y + w->h - m) e |= 4;
+    if (y < w->y + SC(3)) e |= 8;
+    return e;
+}
+
+static void set_cursor(int shape)
+{
+    if (shape != cur_shape) { cur_shape = shape; wm_damage(cursor_rect()); }
+}
+
+static void handle_motion(Event *e)
+{
+    wm_damage(cursor_rect());
+    cur_x = e->x; cur_y = e->y;
+    wm_damage(cursor_rect());
+
+    if (DR.mode == DR_MOVE) {
+        Window *w = DR.w;
+        wm_damage(shadow_rect(w));
+        w->x = e->x - DR.ox;
+        w->y = MAX(e->y - DR.oy, MB_H);
+        if (w->maximized) w->maximized = 0;
+        wm_damage(shadow_rect(w));
+        return;
+    }
+    if (DR.mode == DR_RESIZE) {
+        Window *w = DR.w;
+        Rect s = DR.start;
+        int dx = e->x - DR.sx, dy = e->y - DR.sy;
+        Rect n = s;
+        if (DR.edges & 2) n.w = MAX(s.w + dx, w->min_w);
+        if (DR.edges & 4) n.h = MAX(s.h + dy, w->min_h);
+        if (DR.edges & 1) { n.w = MAX(s.w - dx, w->min_w); n.x = s.x + s.w - n.w; }
+        if (DR.edges & 8) { n.h = MAX(s.h - dy, w->min_h); n.y = MAX(s.y + s.h - n.h, MB_H); n.h = s.y + s.h - n.y; }
+        if (n.x != w->x || n.y != w->y || n.w != w->w || n.h != w->h) {
+            wm_damage(shadow_rect(w));
+            w->x = n.x; w->y = n.y; w->w = n.w; w->h = n.h;
+            apply_size(w);
+            wm_damage(shadow_rect(w));
+        }
+        return;
+    }
+    if (DR.mode == DR_CONTENT) {
+        Window *w = DR.w;
+        if (w->app->mouse) w->app->mouse(w, e, e->x - w->x, e->y - w->y - TB_H);
+        return;
+    }
+    if (SP.open || SW.on) { set_cursor(CUR_ARROW); return; }
+
+    /* menu: hover */
+    if (menu_open >= 0) {
+        if (e->y < MB_H) {
+            for (int i = 0; i < nmenus; i++)
+                if (rect_has(menu_rects[i], e->x, e->y)) menu_show(i);
+        } else {
+            int h = menu_item_at(menu_open, e->x, e->y);
+            if (h != menu_hover) { menu_hover = h; wm_damage(menu_box(menu_open)); }
+        }
+        set_cursor(CUR_ARROW);
+        return;
+    }
+
+    /* dock */
+    int in_dock = rect_has(dock_zone(), e->x, e->y) && e->y >= dock_panel.y - SC(4) - (dock_in ? dock_base() * 6 / 10 : 0);
+    int hov = in_dock ? dock_hit(e->x, e->y) : -1;
+    if (in_dock || dock_in || hov != dock_hover) {
+        dock_in = in_dock;
+        dock_hover = hov;
+        wm_damage(dock_zone());
+    }
+
+    /* lampu jendela & kursor */
+    Window *w = win_at(e->x, e->y, SC(4));
+    int lh = -1, shape = CUR_ARROW;
+    if (w && !in_dock) {
+        int lx = e->x - w->x, ly = e->y - w->y;
+        if (lx >= SC(10) && lx < SC(72) && ly >= 0 && ly < TB_H) lh = w->id;
+        int ed = resize_edges(w, e->x, e->y);
+        if (ed && w == wm_focused()) shape = CUR_RESIZE;
+        else if (ly >= TB_H && w->app->cursor && w == wm_focused())
+            shape = w->app->cursor(w, e->x - w->x, e->y - w->y - TB_H);
+        if (w == wm_focused() && ly >= TB_H && w->app->mouse) w->app->mouse(w, e, e->x - w->x, e->y - w->y - TB_H);
+    }
+    if (lh != light_hover_win) {
+        Window *old = NULL;
+        for (int i = 0; i < nwin; i++) if (wins[i]->id == light_hover_win) old = wins[i];
+        if (old) wm_damage((Rect){ old->x, old->y, SC(80), TB_H });
+        light_hover_win = lh;
+        if (w) wm_damage((Rect){ w->x, w->y, SC(80), TB_H });
+    }
+    set_cursor(shape);
+}
+
+static void handle_down(Event *e)
+{
+    long t = now_ms();
+    if (t - last_click_t < 400 && abs(e->x - last_click_x) < SC(5) && abs(e->y - last_click_y) < SC(5)) click_count++;
+    else click_count = 1;
+    last_click_t = t; last_click_x = e->x; last_click_y = e->y;
+    e->clicks = click_count;
+
+    if (SW.on) return;
+    if (SP.open) {
+        Rect b = spot_box();
+        if (!rect_has(b, e->x, e->y)) { wm_spotlight(); return; }
+        int i = (e->y - b.y - SC(60)) / SC(44);
+        if (e->y > b.y + SC(60) && i >= 0 && i < SP.nres) spot_run(i);
+        return;
+    }
+    if (menu_open >= 0) {
+        int it = menu_item_at(menu_open, e->x, e->y);
+        if (it >= 0) {
+            int act = menus[menu_open].items[it].action;
+            menu_close();
+            do_action(act);
+            return;
+        }
+        if (e->y < MB_H) {
+            for (int i = 0; i < nmenus; i++)
+                if (rect_has(menu_rects[i], e->x, e->y)) { if (i == menu_open) menu_close(); else menu_show(i); return; }
+        }
+        menu_close();
+        return;
+    }
+    if (e->y < MB_H) {
+        if (rect_has(status_search, e->x, e->y)) { wm_spotlight(); return; }
+        for (int i = 0; i < nmenus; i++)
+            if (rect_has(menu_rects[i], e->x, e->y)) { menu_show(i); return; }
+        return;
+    }
+    int di = dock_hit(e->x, e->y);
+    if (di >= 0 && e->button == 1) { dock_click(di); return; }
+
+    Window *w = win_at(e->x, e->y, SC(4));
+    if (!w) return;
+    if (w != wm_focused()) wm_focus(w);
+    int lx = e->x - w->x, ly = e->y - w->y;
+    int ed = resize_edges(w, e->x, e->y);
+    if (ed && e->button == 1) {
+        DR = (typeof(DR)){ DR_RESIZE, w, 0, 0, ed, frame_rect(w), e->x, e->y };
+        return;
+    }
+    if (ly < TB_H) {
+        if (e->button != 1) return;
+        for (int i = 0; i < 3; i++) {
+            float cx = SC(20) + i * SC(20), cy = TB_H / 2.f;
+            if ((lx - cx) * (lx - cx) + (ly - cy) * (ly - cy) <= SC(9) * SC(9)) {
+                if (i == 0) wm_close(w, 0); else if (i == 1) minimize(w); else zoom(w);
+                return;
+            }
+        }
+        if (e->clicks == 2) { zoom(w); return; }
+        DR = (typeof(DR)){ DR_MOVE, w, lx, ly };
+        return;
+    }
+    DR = (typeof(DR)){ DR_CONTENT, w };
+    if (w->app->mouse) w->app->mouse(w, e, lx, ly - TB_H);
+}
+
+static void handle_up(Event *e)
+{
+    if (DR.mode == DR_CONTENT && DR.w && !DR.w->closing && DR.w->app->mouse)
+        DR.w->app->mouse(DR.w, e, e->x - DR.w->x, e->y - DR.w->y - TB_H);
+    DR.mode = DR_NONE;
+    DR.w = NULL;
+}
+
+static void handle_key(Event *e)
+{
+    if (e->type == E_KEYUP) {
+        if (SW.on && (e->key == KEY_LEFTALT || e->key == KEY_RIGHTALT || e->key == KEY_LEFTMETA || e->key == KEY_RIGHTMETA)) {
+            Window *w = switch_list(SW.sel);
+            wm_damage(rect_inflate(switch_box(), SC(40)));
+            SW.on = 0;
+            if (w) wm_focus(w);
+        }
+        return;
+    }
+    int m = e->mods;
+    if (e->key == KEY_LEFTSHIFT || e->key == KEY_RIGHTSHIFT || e->key == KEY_LEFTCTRL || e->key == KEY_RIGHTCTRL ||
+        e->key == KEY_LEFTALT || e->key == KEY_RIGHTALT || e->key == KEY_LEFTMETA || e->key == KEY_RIGHTMETA)
+        return;
+    if ((m & MOD_CTRL) && (m & MOD_ALT) && e->key == KEY_BACKSPACE) { wm_quit(); return; }
+    if (e->key == KEY_TAB && (m & (MOD_ALT | MOD_SUPER))) {
+        int n = switch_count();
+        if (!n) return;
+        if (!SW.on) { SW.on = 1; SW.sel = n > 1 ? 1 : 0; }
+        else SW.sel = (SW.sel + ((m & MOD_SHIFT) ? n - 1 : 1)) % n;
+        wm_damage(rect_inflate(switch_box(), SC(40)));
+        return;
+    }
+    if (e->key == KEY_SPACE && (m & (MOD_ALT | MOD_SUPER)) && !(m & MOD_CTRL)) { wm_spotlight(); return; }
+    if (SP.open) { spot_key(e); return; }
+    if (menu_open >= 0) {
+        Menu *mm = &menus[menu_open];
+        if (e->key == KEY_ESC) menu_close();
+        else if (e->key == KEY_DOWN || e->key == KEY_UP) {
+            int d = e->key == KEY_DOWN ? 1 : -1, i = menu_hover;
+            for (int k = 0; k < mm->n; k++) {
+                i = (i + d + mm->n) % mm->n;
+                if (!(mm->items[i].flags & (MI_SEP | MI_DISABLED))) break;
+            }
+            menu_hover = i;
+            wm_damage(menu_box(menu_open));
+        } else if (e->key == KEY_LEFT || e->key == KEY_RIGHT) {
+            menu_show((menu_open + (e->key == KEY_RIGHT ? 1 : nmenus - 1)) % nmenus);
+        } else if (e->key == KEY_ENTER && menu_hover >= 0) {
+            int act = mm->items[menu_hover].action;
+            menu_close();
+            do_action(act);
+        }
+        return;
+    }
+    Window *f = wm_focused();
+    if (m & MOD_SUPER) {
+        switch (e->key) {
+        case KEY_ENTER: case KEY_T: terminal_open(getenv("HOME"), NULL); return;
+        case KEY_E: files_open(getenv("HOME")); return;
+        case KEY_W: if (f) wm_close(f, 0); return;
+        case KEY_Q: do_action(ACT_QUIT_APP); return;
+        case KEY_M: if (f) minimize(f); return;
+        case KEY_UP: if (f) zoom(f); return;
+        }
+    }
+    if (e->key == KEY_F10 && !m) { build_menus(); menu_show(1); return; }
+    if (f && f->app->key) f->app->key(f, e);
+}
+
+static void handle_scroll(Event *e)
+{
+    if (SP.open || menu_open >= 0) return;
+    Window *w = win_at(e->x, e->y, 0);
+    if (w && e->y >= w->y + TB_H && w->app->mouse) w->app->mouse(w, e, e->x - w->x, e->y - w->y - TB_H);
+}
+
+/* ------------------------------------------------------------ widget bersama */
+void inputbar_start(InputBar *b, int purpose, const char *label, const char *init)
+{
+    b->active = 1;
+    b->purpose = purpose;
+    snprintf(b->label, sizeof b->label, "%s", label);
+    snprintf(b->text, sizeof b->text, "%s", init ? init : "");
+    b->cur = (int)strlen(b->text);
+}
+
+int inputbar_key(InputBar *b, Event *e)
+{
+    int n = (int)strlen(b->text);
+    if (e->key == KEY_ENTER || e->key == KEY_KPENTER) return 1;
+    if (e->key == KEY_ESC) { b->active = 0; return -1; }
+    if (e->key == KEY_BACKSPACE && b->cur > 0) {
+        int p = b->cur - 1;
+        while (p > 0 && (b->text[p] & 0xC0) == 0x80) p--;
+        memmove(b->text + p, b->text + b->cur, n - b->cur + 1);
+        b->cur = p;
+    } else if (e->key == KEY_DELETE && b->cur < n) {
+        int q = b->cur + 1;
+        while (q < n && (b->text[q] & 0xC0) == 0x80) q++;
+        memmove(b->text + b->cur, b->text + q, n - q + 1);
+    } else if (e->key == KEY_LEFT && b->cur > 0) {
+        b->cur--;
+        while (b->cur > 0 && (b->text[b->cur] & 0xC0) == 0x80) b->cur--;
+    } else if (e->key == KEY_RIGHT && b->cur < n) {
+        b->cur++;
+        while (b->cur < n && (b->text[b->cur] & 0xC0) == 0x80) b->cur++;
+    } else if (e->key == KEY_HOME) b->cur = 0;
+    else if (e->key == KEY_END) b->cur = n;
+    else if (is_cmd(e) && e->key == KEY_V && g_clipboard) {
+        int l = (int)strcspn(g_clipboard, "\n");
+        if (n + l < (int)sizeof b->text - 1) {
+            memmove(b->text + b->cur + l, b->text + b->cur, n - b->cur + 1);
+            memcpy(b->text + b->cur, g_clipboard, l);
+            b->cur += l;
+        }
+    } else if (is_cmd(e) && e->key == KEY_A) b->cur = n;
+    else if (is_cmd(e) && e->key == KEY_U) { b->text[0] = 0; b->cur = 0; }
+    else if (e->ch >= 32 && !(e->mods & (MOD_CTRL | MOD_SUPER | MOD_ALT)) && n < (int)sizeof b->text - 2) {
+        memmove(b->text + b->cur + 1, b->text + b->cur, n - b->cur + 1);
+        b->text[b->cur++] = (char)e->ch;
+    }
+    return 0;
+}
+
+void inputbar_draw(InputBar *b, Surface *s, Rect r)
+{
+    fill_rect(s, r.x, r.y, r.w, r.h, T.bg2);
+    fill_rect(s, r.x, r.y + r.h - 1, r.w, 1, T.sep);
+    int lw = text_draw_mid(s, FONT_UI_BOLD, SC(13), r.x + SC(12), r.y, r.h, b->label, T.text2);
+    Rect f = { r.x + SC(20) + lw, r.y + SC(5), r.w - lw - SC(32), r.h - SC(10) };
+    fill_rrect(s, f.x, f.y, f.w, f.h, SC(6), T.bg);
+    stroke_rrect(s, f.x, f.y, f.w, f.h, SC(6), T.accent);
+    text_draw_mid(s, FONT_UI, SC(13), f.x + SC(8), f.y, f.h, b->text, T.text);
+    int cx = f.x + SC(8) + text_width_n(FONT_UI, SC(13), b->text, b->cur);
+    fill_rect(s, cx, f.y + SC(4), MAX(S, 1) + 1, f.h - SC(8), T.accent);
+}
+
+void draw_button(Surface *s, Rect r, const char *label, int primary)
+{
+    if (primary) fill_rrect_vgrad(s, r.x, r.y, r.w, r.h, SC(6), mix(T.accent, HEX(0xFFFFFF), .15f), T.accent);
+    else {
+        fill_rrect(s, r.x, r.y, r.w, r.h, SC(6), T.dark ? HEX(0x4A4A4E) : HEX(0xFFFFFF));
+        stroke_rrect(s, r.x, r.y, r.w, r.h, SC(6), T.dark ? ARGB(40, 255, 255, 255) : ARGB(45, 0, 0, 0));
+    }
+    text_draw_center(s, FONT_UI, SC(13), r, label, primary ? HEX(0xFFFFFF) : T.text);
+}
+
+/* ------------------------------------------------------------ layar boot */
+static void splash(int pct)
+{
+    gfx_noclip(&scene);
+    fill_vgrad(&scene, 0, 0, SCR_W, SCR_H, HEX(0x1C1547), HEX(0x09071A));
+    int sz = SC(104), cy = SCR_H / 2 - SC(30);
+    draw_icon(&scene, IC_ABOUT, SCR_W / 2 - sz / 2, cy - sz / 2, sz);
+    text_draw_center(&scene, FONT_UI_BOLD, SC(22), (Rect){ 0, cy + sz / 2 + SC(18), SCR_W, SC(32) }, "Senja Linux", HEX(0xF5F0FF));
+    int bw = SC(180), bh = SC(5), bx = (SCR_W - bw) / 2, by = cy + sz / 2 + SC(68);
+    fill_rrect(&scene, bx, by, bw, bh, bh / 2, ARGB(55, 255, 255, 255));
+    fill_rrect(&scene, bx, by, MAX(bw * CLAMP(pct, 0, 100) / 100, bh), bh, bh / 2, HEX(0xFFB36B));
+    fb_present(&scene, (Rect){ 0, 0, SCR_W, SCR_H });
+}
+
+/* ------------------------------------------------------------ main */
+static void on_signal(int sig)
+{
+    if (sig == SIGTERM || sig == SIGINT || sig == SIGHUP) { running = 0; return; }
+    input_release();
+    fb_close();
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+
+int main(int argc, char **argv)
+{
+    if (argc > 1 && !strcmp(argv[1], "--reset-tty")) {
+        int w, h;
+        if (!fb_open(&w, &h)) fb_close();
+        return 0;
+    }
+    if (argc > 1 && !strcmp(argv[1], "--splash")) {
+        if (fb_open(&SCR_W, &SCR_H)) return 1;
+        S = SCR_W >= 2400 ? 2 : 1;
+        font_init();
+        surf_alloc(&scene, SCR_W, SCR_H);
+        splash(argc > 2 ? atoi(argv[2]) : 0);
+        return 0;                       /* layar tetap dalam mode grafis */
+    }
+    if (argc > 1 && (!strcmp(argv[1], "--help") || !strcmp(argv[1], "-h"))) {
+        puts("sde - Senja Desktop\n  sde              jalankan desktop\n  sde --reset-tty  kembalikan konsol teks");
+        return 0;
+    }
+    if (!getenv("HOME")) setenv("HOME", "/root", 1);
+    signal(SIGPIPE, SIG_IGN);
+    signal(SIGCHLD, SIG_DFL);
+    struct sigaction sa = { .sa_handler = on_signal };
+    sigaction(SIGTERM, &sa, NULL);
+    sigaction(SIGINT, &sa, NULL);
+    sigaction(SIGHUP, &sa, NULL);
+    sa.sa_flags = SA_RESETHAND;
+    sigaction(SIGSEGV, &sa, NULL);
+    sigaction(SIGABRT, &sa, NULL);
+    sigaction(SIGBUS, &sa, NULL);
+    sigaction(SIGFPE, &sa, NULL);
+
+    const char *snap = getenv("SDE_SNAPSHOT");     /* render ke berkas PPM tanpa layar (untuk uji) */
+    if (snap) {
+        headless = 1;
+        SCR_W = 1280; SCR_H = 800;
+        if (getenv("SDE_SIZE")) sscanf(getenv("SDE_SIZE"), "%dx%d", &SCR_W, &SCR_H);
+    } else {
+        fb_allow_drm = 1;
+        if (fb_open(&SCR_W, &SCR_H)) return 1;
+    }
+    S = SCR_W >= 2400 ? 2 : 1;
+    if (fb_mm_w >= 100) {
+        /* ukuran fisik diketahui: skala 2x untuk layar rapat (laptop HiDPI, monitor 4K) */
+        int dpi = SCR_W * 254 / (fb_mm_w * 10);
+        S = (dpi >= 180 || SCR_W >= 3000) ? 2 : 1;
+    }
+    if (getenv("SDE_SCALE")) S = CLAMP(atoi(getenv("SDE_SCALE")), 1, 3);
+    if (font_init()) fprintf(stderr, "sde: peringatan - font tidak ditemukan\n");
+    config_load();
+    setenv("TZ", TZ_VALUES[CFG.tz], 1);
+    tzset();
+    wm_apply_theme();
+    surf_alloc(&scene, SCR_W, SCR_H);
+    surf_alloc(&wall, SCR_W, SCR_H);
+    if (!headless) splash(95);
+    render_wallpaper(&wall, CFG.wallpaper);
+    if (!headless) input_init(SCR_W, SCR_H);
+    input_cursor(&cur_x, &cur_y);
+    if (headless) { cur_x = SCR_W * 2 / 3; cur_y = SCR_H / 2; }
+    wm_damage_all();
+    if (headless) {
+        const char *demo = getenv("SDE_DEMO") ? getenv("SDE_DEMO") : "";
+        if (strchr(demo, 'f')) files_open("/root/Projects");
+        if (strchr(demo, 'e')) editor_open("/root/Projects/hello.c");
+        if (strchr(demo, 'm')) monitor_open();
+        if (strchr(demo, 's')) settings_open();
+        if (strchr(demo, 'a')) about_open();
+        if (strchr(demo, 't')) {
+            terminal_open("/root/Projects", getenv("SDE_CMD") ? getenv("SDE_CMD") : "ls -la; echo; cat hello.c | head -5");
+            for (int k = 0; k < 40; k++) {
+                for (int i = 0; i < nwin; i++)
+                    if (wins[i]->app->pollfd && wins[i]->app->pollfd(wins[i]) >= 0 && !wins[i]->closing) wins[i]->app->readable(wins[i]);
+                usleep(25000);
+            }
+        }
+        if (strchr(demo, 'p')) { wm_spotlight(); snprintf(SP.in.text, sizeof SP.in.text, "hel"); SP.in.cur = 3; spot_update(); }
+        if (strchr(demo, 'M')) { build_menus(); menu_open = 2; menu_hover = 1; }
+        if (strchr(demo, 'd')) { dock_in = 1; cur_x = SCR_W / 2 + SC(30); cur_y = SCR_H - SC(30); dock_layout(); dock_hover = dock_hit(cur_x, cur_y); }
+        if (strchr(demo, 'D')) { CFG.dark = 1; wm_apply_theme(); }
+        if (getenv("SDE_WALL")) wm_set_wallpaper(atoi(getenv("SDE_WALL")));
+        render();
+        render();
+        FILE *f = fopen(snap, "wb");
+        if (!f) return 1;
+        fprintf(f, "P6\n%d %d\n255\n", SCR_W, SCR_H);
+        for (int i = 0; i < SCR_W * SCR_H; i++) { u32 c = scene.px[i]; fputc(c >> 16, f); fputc(c >> 8, f); fputc(c, f); }
+        fclose(f);
+        return 0;
+    }
+
+
+    time_t last_sec = 0;
+    int last_min = -1;
+    while (running) {
+        reap();
+        struct pollfd pfd[96];
+        Window *pw[96];
+        int fds[32], n = 0;
+        int ni = input_fds(fds, 32);
+        for (int i = 0; i < ni; i++) { pfd[n] = (struct pollfd){ fds[i], POLLIN, 0 }; pw[n++] = NULL; }
+        for (int i = 0; i < nwin && n < 95; i++) {
+            Window *w = wins[i];
+            int fd = w->app->pollfd ? w->app->pollfd(w) : -1;
+            if (fd >= 0 && !w->closing) { pfd[n] = (struct pollfd){ fd, POLLIN, 0 }; pw[n++] = w; }
+        }
+        int dfd = fb_pollfd(), dslot = -1;
+        if (dfd >= 0) { dslot = n; pfd[n] = (struct pollfd){ dfd, POLLIN, 0 }; pw[n++] = NULL; }
+        int timeout = 1000 - (int)(now_ms() % 1000) + 5;
+        if (poll(pfd, n, timeout) < 0 && errno != EINTR) break;
+
+        if (dslot >= 0 && (pfd[dslot].revents & POLLIN)) fb_readable();   /* vsync: kirim frame berikutnya */
+
+        Event ev[128];
+        int ne = input_read(ev, COUNT(ev));
+        for (int i = 0; i < ne && running; i++) {
+            Event *e = &ev[i];
+            switch (e->type) {
+            case E_MOTION: handle_motion(e); break;
+            case E_DOWN: handle_down(e); break;
+            case E_UP: handle_up(e); break;
+            case E_KEY: case E_KEYUP: handle_key(e); break;
+            case E_SCROLL: handle_scroll(e); break;
+            }
+        }
+        for (int i = 0; i < n; i++)
+            if (pw[i] && (pfd[i].revents & (POLLIN | POLLHUP | POLLERR)) && !pw[i]->closing && pw[i]->app->readable)
+                pw[i]->app->readable(pw[i]);
+
+        time_t now = time(NULL);
+        if (now != last_sec) {
+            last_sec = now;
+            for (int i = 0; i < nwin; i++) if (wins[i]->app->tick && !wins[i]->closing) wins[i]->app->tick(wins[i]);
+            struct tm tm;
+            localtime_r(&now, &tm);
+            if (tm.tm_min != last_min || tm.tm_sec % 5 == 0) {
+                last_min = tm.tm_min;
+                wm_damage((Rect){ SCR_W / 2, 0, SCR_W / 2, MB_H });
+            }
+            while (waitpid(-1, NULL, WNOHANG) > 0) {}
+        }
+        render();
+    }
+    for (int i = 0; i < nwin; i++) if (wins[i]->app->destroy) wins[i]->app->destroy(wins[i]);
+    input_release();
+    fb_close();
+    return 0;
+}

@@ -1,0 +1,4 @@
+#!/bin/sh
+killall5 -15; sleep 1; killall5 -9
+sync
+umount -a -r 2>/dev/null

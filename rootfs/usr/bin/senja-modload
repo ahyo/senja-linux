@@ -1,0 +1,19 @@
+#!/bin/sh
+# senja-modload MODALIAS - muat modul driver untuk satu perangkat (dari paket
+# driver di /lib/modules). Dipanggil saat boot (rcS) dan oleh mdev saat hotplug.
+a=$1
+[ -n "$a" ] && [ -f "/lib/modules/$(uname -r)/modules.alias" ] || exit 0
+
+case "$a" in
+pci:*bc03*)                               # kartu grafis
+    # senja.nogpu / nomodeset: tetap di framebuffer firmware (mode aman)
+    grep -qwE 'senja.nogpu|nomodeset' /proc/cmdline && exit 0
+    case "$a" in
+    pci:v000010DEd*)
+        # NVIDIA Turing ke atas (ID >= 0x1E00) butuh firmware GSP yang sangat
+        # besar; tanpa itu layar bisa mati. Biarkan di framebuffer firmware.
+        id=${a#pci:v000010DEd0000}; id=${id%%sv*}
+        [ $((0x$id)) -ge $((0x1E00)) ] && exit 0 ;;
+    esac ;;
+esac
+exec modprobe -qb "$a"

@@ -1,0 +1,98 @@
+# Panduan Senja Linux
+
+Senja Linux adalah distro kecil yang dibangun sendiri dari source:
+kernel Linux + musl libc + BusyBox + Senja Desktop. Seluruh sistem
+berjalan dari RAM, jadi sangat cepat.
+
+## Pintasan global
+
+  Alt+Spasi / Super+Spasi   Pencarian (aplikasi, berkas, kalkulator, perintah)
+  Super+Enter / Super+T     Terminal baru
+  Super+E                   Jendela Berkas baru
+  Alt+Tab / Super+Tab       Berpindah jendela
+  Super+W                   Tutup jendela
+  Super+Q                   Keluar dari aplikasi
+  Super+M                   Minimalkan
+  Super+Atas                Perbesar / kembalikan
+  F10                       Buka menu aplikasi
+  Ctrl+Alt+Backspace        Keluar ke konsol teks
+
+  Klik ganda title bar      Perbesar / kembalikan
+  Tarik tepi jendela        Ubah ukuran
+
+## Kode (editor)
+
+  F5 / Ctrl+R               Simpan lalu jalankan berkas
+                              .c   -> cc (TinyCC) lalu dijalankan
+                              .py  -> python (MicroPython)
+                              .lua -> lua
+                              .sh  -> sh
+                              Makefile -> make
+  Ctrl+S / Ctrl+Shift+S     Simpan / Simpan sebagai
+  Ctrl+O / Ctrl+N           Buka / Baru
+  Ctrl+F, F3                Cari, cari berikutnya
+  Ctrl+G                    Ke baris
+  Ctrl+Z / Ctrl+Y           Urungkan / Ulangi
+  Ctrl+/                    Komentar / batal komentar
+  Ctrl+D                    Gandakan baris
+  Ctrl+Shift+K              Hapus baris
+  Alt+Atas / Alt+Bawah      Pindahkan baris
+  Tab / Shift+Tab           Indentasi
+  Ctrl+= / Ctrl+-           Perbesar / perkecil teks
+
+## Terminal
+
+  Ctrl+Shift+C / V          Salin / tempel   (juga Super+C / Super+V)
+  Shift+PageUp/PageDown     Gulir riwayat
+  Super+K                   Bersihkan layar
+  Klik kanan                Tempel
+
+## Berkas
+
+  Enter / klik ganda        Buka
+  Klik kanan                Buka di Kode
+  Backspace                 Folder induk
+  F2                        Ganti nama
+  Delete                    Hapus
+  Ctrl+Shift+N              Folder baru
+  Ctrl+H                    Tampilkan berkas tersembunyi
+
+## Tool coding bawaan
+
+  cc / tcc     compiler C (TinyCC) + libc musl
+  make         GNU make
+  lua          Lua 5.4
+  python       MicroPython (subset Python 3)
+  vi           editor teks di terminal
+
+## Menyimpan data secara permanen
+
+Secara bawaan semua perubahan hilang saat dimatikan (mode live).
+Buat partisi (ext4 / FAT / exFAT) berlabel SENJA_DATA, misalnya:
+
+    mkfs.ext2 -L SENJA_DATA /dev/sdb1
+
+Saat boot, folder rumah (/root) otomatis disimpan di partisi itu.
+
+## Hardware & kartu grafis
+
+ISO lengkap membawa paket driver (/senja/drivers.sqfs) berisi driver
+GPU Intel (i915, xe), AMD (amdgpu, radeon) dan NVIDIA lama (nouveau,
+sampai seri GTX 10xx) beserta firmware-nya. Saat boot, Senja memindai
+perangkat PCI dan memuat driver yang cocok secara otomatis. Desktop lalu
+memakai DRM/KMS: resolusi native monitor dan gambar mengikuti vsync
+(tidak sobek).
+
+  senja-hw              ringkasan hardware & driver yang dipakai
+  cat /run/senja-hw.log catatan deteksi hardware saat boot
+
+Bila layar hitam setelah logo, boot ulang dengan mode aman:
+  BIOS  : di prompt "boot:" saat awal menyala, ketik  safe  lalu Enter
+  Atau tambahkan parameter kernel  senja.nogpu  (atau nomodeset).
+
+GPU NVIDIA seri RTX (Turing ke atas) tetap memakai framebuffer firmware.
+
+## Jaringan
+
+Kartu jaringan kabel dan USB tethering dari ponsel otomatis
+mendapat IP lewat DHCP saat boot.

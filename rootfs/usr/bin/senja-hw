@@ -1,0 +1,91 @@
+#!/bin/sh
+# senja-hw - ringkasan hardware yang terdeteksi dan driver yang dipakai
+B=$(printf '\033[1m'); D=$(printf '\033[2m'); G=$(printf '\033[32m'); Y=$(printf '\033[33m'); N=$(printf '\033[0m')
+rd() { [ -r "$1" ] && cat "$1" 2>/dev/null; }
+drv() { [ -e "$1/driver" ] && basename "$(readlink "$1/driver")"; }
+vendor() {
+    case "$1" in
+    0x8086) echo Intel ;; 0x1002|0x1022) echo AMD ;; 0x10de) echo NVIDIA ;;
+    0x1af4|0x1b36) echo "Red Hat/virtio" ;; 0x1234) echo QEMU ;; 0x15ad) echo VMware ;;
+    0x80ee) echo VirtualBox ;; 0x10ec) echo Realtek ;; 0x14e4) echo Broadcom ;;
+    0x168c|0x17cb) echo Qualcomm ;; 0x144d) echo Samsung ;; 0x1b4b) echo Marvell ;;
+    0x1414) echo Microsoft ;; 0x106b) echo Apple ;; 0x1c5c) echo "SK hynix" ;;
+    0x15b7) echo "Sandisk/WD" ;; 0x1987) echo Phison ;; *) echo "$1" ;;
+    esac
+}
+klass() {
+    case "$1" in
+    0x0300*|0x0380*) echo Grafis ;; 0x0302*) echo "Grafis 3D" ;; 0x0403*) echo Audio ;;
+    0x04*) echo Multimedia ;; 0x0106*) echo SATA ;; 0x0108*) echo NVMe ;; 0x01*) echo Penyimpanan ;;
+    0x0200*) echo Ethernet ;; 0x0280*) echo Wi-Fi ;; 0x02*) echo Jaringan ;;
+    0x0c03*) echo USB ;; 0x0c05*) echo SMBus ;; 0x0c*) echo "Bus serial" ;;
+    0x06*) echo Bridge ;; 0x08*) echo Sistem ;; 0x0d*) echo Nirkabel ;; 0x11*) echo Sinyal ;;
+    *) echo Lainnya ;;
+    esac
+}
+
+echo "${B}Sistem${N}"
+cpu=$(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2- | sed 's/^ *//')
+echo "  Prosesor   ${cpu:-?} ($(grep -c ^processor /proc/cpuinfo) inti)"
+echo "  Memori     $(awk '/MemTotal/ {printf "%.1f GB", $2/1048576}' /proc/meminfo)"
+echo "  Kernel     $(uname -r)"
+echo "  Mesin      $(rd /sys/class/dmi/id/sys_vendor) $(rd /sys/class/dmi/id/product_name)"
+
+echo; echo "${B}Grafis${N}"
+for c in /sys/class/drm/card[0-9]; do
+    [ -e "$c" ] || continue
+    d=$(drv "$c/device"); [ -n "$d" ] || d=$(basename "$(readlink "$c/device/driver" 2>/dev/null)")
+    v=$(rd "$c/device/vendor"); id=$(rd "$c/device/device")
+    if [ -n "$v" ]; then name="$(vendor "$v") ${id#0x}"; else name="framebuffer firmware"; fi
+    case "$d" in simple-framebuffer|simpledrm|"") acc="${Y}framebuffer firmware (tanpa akselerasi)${N}" ;;
+                 *) acc="${G}driver KMS asli${N}" ;; esac
+    echo "  ${c##*/}      $name  ${D}driver:${N} ${d:-simpledrm}  $acc"
+    for o in "$c"-*; do
+        [ "$(rd "$o/status")" = connected ] || continue
+        echo "    ${o##*/${c##*/}-}  $(rd "$o/modes" | head -1)"
+    done
+done
+[ -e /sys/class/graphics/fb0 ] && echo "  fb0        $(rd /sys/class/graphics/fb0/name) $(rd /sys/class/graphics/fb0/virtual_size | tr , x)"
+
+echo; echo "${B}Paket driver${N}"
+if mountpoint -q /mnt/drivers 2>/dev/null; then
+    echo "  ${G}terpasang${N} dari $(sed -n 's/^media: //p' /run/senja-hw.log)"
+    echo "  modul: $(find /lib/modules/"$(uname -r)" -name '*.ko' | wc -l)  firmware: $(du -sh /lib/firmware/ 2>/dev/null | cut -f1)"
+    lsmod 2>/dev/null | awk 'NR>1 {printf "  dimuat: %s\n", $1}'
+else
+    echo "  ${D}tidak ada (ISO mini atau mesin virtual) - memakai driver bawaan kernel${N}"
+fi
+
+echo; echo "${B}Perangkat PCI${N}"
+for p in /sys/bus/pci/devices/*; do
+    [ -e "$p" ] || continue
+    c=$(rd "$p/class"); k=$(klass "$c")
+    [ "$k" = Bridge ] && continue
+    d=$(drv "$p")
+    printf "  %-12s %-11s %-16s %s\n" "${p##*/0000:}" "$k" "$(vendor "$(rd "$p/vendor")") $(rd "$p/device" | sed 's/0x//')" \
+        "${d:-${D}(tanpa driver)${N}}"
+done
+
+echo; echo "${B}USB${N}"
+n=0
+for u in /sys/bus/usb/devices/*; do
+    [ -f "$u/idVendor" ] && [ "$(rd "$u/bDeviceClass")" != 09 ] || continue
+    printf "  %s:%s  %s %s\n" "$(rd "$u/idVendor")" "$(rd "$u/idProduct")" "$(rd "$u/manufacturer")" "$(rd "$u/product")"
+    n=$((n + 1))
+done
+[ $n = 0 ] && echo "  ${D}(tidak ada)${N}"
+
+echo; echo "${B}Jaringan${N}"
+for i in /sys/class/net/*; do
+    n=${i##*/}; case "$n" in lo|sit*|tunl*|ip6tnl*) continue ;; esac
+    ip=$(ip -4 -o addr show "$n" 2>/dev/null | awk '{print $4}' | head -1)
+    printf "  %-10s %-10s %-6s %s\n" "$n" "$(drv "$i/device")" "$(rd "$i/operstate")" "$ip"
+done
+
+echo; echo "${B}Penyimpanan${N}"
+for b in /sys/block/*; do
+    n=${b##*/}; case "$n" in loop*|ram*|zram*) continue ;; esac
+    s=$(rd "$b/size"); [ "${s:-0}" -gt 0 ] || continue
+    printf "  %-10s %8s  %s\n" "$n" "$(awk -v s="$s" 'BEGIN { g = s * 512 / 1e9; if (g >= 1) printf "%.1f GB", g; else printf "%.0f MB", g * 1000 }')" \
+        "$(rd "$b/device/model" | sed 's/ *$//')"
+done

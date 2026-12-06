@@ -1,0 +1,4 @@
+out/
+desktop/build/
+.keys/
+.DS_Store

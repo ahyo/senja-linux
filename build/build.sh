@@ -1,0 +1,343 @@
+#!/bin/bash
+# Senja Linux - skrip build utama (dijalankan di dalam container build host).
+#
+#   build.sh [stage...]      stage: fetch musl busybox fonts desktop devtools
+#                                   rootfs kernel drivers iso all clean
+#
+# Setiap stage punya "stamp" sehingga build ulang hanya mengerjakan yang perlu.
+set -euo pipefail
+
+SRC=${SRC:-/src}
+W=${WORK:-/work}
+OUT=${OUT:-$SRC/out}
+JOBS=${JOBS:-$(nproc)}
+. "$SRC/build/versions.sh"
+
+DL=$W/dl
+SYSROOT=$W/sysroot          # musl + header kernel untuk meng-compile userland
+ROOTFS=$W/rootfs            # isi filesystem distro (jadi initramfs)
+MUSLCC=$SYSROOT/usr/bin/musl-gcc
+STRIP=strip
+
+mkdir -p "$DL" "$W/src" "$W/.stamps" "$OUT"
+
+log()  { printf '\n\033[1;35m==> %s\033[0m\n' "$*"; }
+have() { [ -f "$W/.stamps/$1" ]; }
+mark() { touch "$W/.stamps/$1"; }
+
+fetch() { # fetch URL [nama-file]
+    local url=$1 f=$DL/${2:-$(basename "${1%%\?*}")}
+    if [ ! -s "$f" ]; then
+        curl -fsSL --retry 4 --retry-delay 3 -o "$f.part" "$url" >&2
+        mv "$f.part" "$f"
+    fi
+    echo "$f"
+}
+
+unpack() { # unpack ARCHIVE DIRNAME  -> $W/src/DIRNAME (bersih)
+    local a=$1 d=$W/src/$2
+    rm -rf "$d"; mkdir -p "$d"
+    tar -xf "$a" -C "$d" --strip-components=1
+    echo "$d"
+}
+
+# --------------------------------------------------------------------------
+stage_fetch() {
+    log "Mengunduh source upstream"
+    fetch "$LINUX_URL" >/dev/null
+    fetch "$MUSL_URL" >/dev/null
+    fetch "$BUSYBOX_URL" >/dev/null
+    fetch "$SYSLINUX_URL" >/dev/null
+    fetch "$TCC_URL" "tcc-${TCC_COMMIT}.tar.gz" >/dev/null
+    fetch "$MAKE_URL" >/dev/null
+    fetch "$LUA_URL" >/dev/null
+    fetch "$MICROPY_URL" >/dev/null
+    fetch "$FONT_UI_URL" ui-font.ttf >/dev/null
+    fetch "$FONT_MONO_URL" mono-font.ttf >/dev/null
+}
+
+# --------------------------------------------------------------------------
+stage_musl() {
+    have musl && return
+    log "Linux headers + musl libc $MUSL_VER"
+    local k; k=$(unpack "$DL/linux-$LINUX_VER.tar.xz" linux)
+    make -C "$k" ARCH=x86_64 headers_install INSTALL_HDR_PATH="$SYSROOT/usr" >/dev/null
+    local m; m=$(unpack "$DL/musl-$MUSL_VER.tar.gz" musl)
+    (cd "$m" && ./configure --prefix="$SYSROOT/usr" --syslibdir="$SYSROOT/lib" >/dev/null \
+        && make -j"$JOBS" >/dev/null && make install >/dev/null)
+    mark musl
+}
+
+# --------------------------------------------------------------------------
+apply_fragment() { # apply_fragment .config fragment
+    local cfg=$1 frag=$2 line key
+    while IFS= read -r line; do
+        case "$line" in ''|'#'[!' ']*|'##'*) continue;; esac
+        if [[ $line =~ ^#\ (CONFIG_[A-Za-z0-9_]+)\ is\ not\ set ]]; then key=${BASH_REMATCH[1]}
+        elif [[ $line =~ ^(CONFIG_[A-Za-z0-9_]+)= ]]; then key=${BASH_REMATCH[1]}
+        else continue; fi
+        sed -i -e "/^$key=/d" -e "/^# $key is not set/d" "$cfg"
+        echo "$line" >> "$cfg"
+    done < "$frag"
+}
+
+stage_busybox() {
+    have busybox && [ ! "$SRC/config/busybox.fragment" -nt "$W/.stamps/busybox" ] && return
+    log "BusyBox $BUSYBOX_VER (static, musl)"
+    local b; b=$(unpack "$DL/busybox-$BUSYBOX_VER.tar.bz2" busybox)
+    make -C "$b" defconfig >/dev/null
+    apply_fragment "$b/.config" "$SRC/config/busybox.fragment"
+    set +o pipefail; yes '' | make -C "$b" oldconfig >/dev/null; set -o pipefail
+    make -C "$b" -j"$JOBS" CC="$MUSLCC" HOSTCC=gcc >/dev/null
+    rm -rf "$W/busybox-install"
+    make -C "$b" CC="$MUSLCC" CONFIG_PREFIX="$W/busybox-install" install >/dev/null
+    mark busybox
+}
+
+# --------------------------------------------------------------------------
+stage_fonts() {
+    have fonts && return
+    log "Font: Inter (UI) + JetBrains Mono (kode), di-subset agar kecil"
+    local f=$W/fonts; rm -rf "$f"; mkdir -p "$f"
+    local uni="U+0020-007E,U+00A0-024F,U+0300-036F,U+2000-206F,U+20A0-20CF,U+2100-214F,U+2190-21FF,U+2200-22FF,U+2300-23FF,U+2460-24FF,U+2500-259F,U+25A0-25FF,U+2600-26FF,U+2700-27BF,U+E0A0-E0B3,U+FFFD"
+    python3 -m fontTools.varLib.instancer -q "$DL/ui-font.ttf" wght=400 opsz=14 -o "$f/ui-r.ttf"
+    python3 -m fontTools.varLib.instancer -q "$DL/ui-font.ttf" wght=600 opsz=14 -o "$f/ui-b.ttf"
+    python3 -m fontTools.varLib.instancer -q "$DL/mono-font.ttf" wght=400 -o "$f/mono-r.ttf"
+    python3 -m fontTools.varLib.instancer -q "$DL/mono-font.ttf" wght=700 -o "$f/mono-b.ttf"
+    for n in ui-r ui-b mono-r mono-b; do
+        python3 -m fontTools.subset "$f/$n.ttf" --unicodes="$uni" --layout-features='' --no-hinting \
+            --desubroutinize --output-file="$f/$n.sub.ttf"
+    done
+    mv "$f/ui-r.sub.ttf"   "$f/Inter-Regular.ttf"
+    mv "$f/ui-b.sub.ttf"   "$f/Inter-SemiBold.ttf"
+    mv "$f/mono-r.sub.ttf" "$f/JetBrainsMono-Regular.ttf"
+    mv "$f/mono-b.sub.ttf" "$f/JetBrainsMono-Bold.ttf"
+    rm -f "$f"/ui-?.ttf "$f"/mono-?.ttf
+    ls -la "$f"
+    mark fonts
+}
+
+# --------------------------------------------------------------------------
+stage_desktop() {
+    log "Senja Desktop (sde)"
+    make -C "$SRC/desktop" CC="$MUSLCC" BUILD="$W/sde" -j"$JOBS"
+}
+
+# --------------------------------------------------------------------------
+stage_devtools() {
+    local D=$W/devtools
+    mkdir -p "$D"
+    if ! have tcc; then
+        log "TinyCC (compiler C mini)"
+        local t; t=$(unpack "$DL/tcc-$TCC_COMMIT.tar.gz" tcc)
+        (cd "$t" && ./configure --prefix=/usr --cc="$MUSLCC" --config-musl \
+            --extra-ldflags=-static \
+            --sysincludepaths='{B}/include:/usr/include' \
+            --libpaths='{B}:/usr/lib' --crtprefix=/usr/lib \
+            --elfinterp=/lib/ld-musl-x86_64.so.1 >/dev/null \
+         && make -j"$JOBS" XFLAGS-unx="-B$t -nostdinc -I$t/include -I$SYSROOT/usr/include" >/dev/null \
+         && rm -rf "$D/tcc" && make DESTDIR="$D/tcc" install >/dev/null)
+        rm -rf "$D/tcc/usr/share"
+        mark tcc
+    fi
+    if ! have make; then
+        log "GNU make $MAKE_VER"
+        local m; m=$(unpack "$DL/make-$MAKE_VER.tar.gz" make)
+        (cd "$m" && ./configure --prefix=/usr CC="$MUSLCC" LDFLAGS=-static \
+            --disable-nls --without-guile >/dev/null && make -j"$JOBS" >/dev/null)
+        install -Dm755 "$m/make" "$D/make/usr/bin/make"
+        mark make
+    fi
+    if ! have lua; then
+        log "Lua $LUA_VER"
+        local l; l=$(unpack "$DL/lua-$LUA_VER.tar.gz" lua)
+        make -C "$l/src" -j"$JOBS" CC="$MUSLCC -std=gnu99" MYCFLAGS=-DLUA_USE_LINUX \
+            MYLIBS= MYLDFLAGS=-static a lua luac >/dev/null 2>&1 \
+          || make -C "$l/src" CC="$MUSLCC -std=gnu99" MYCFLAGS=-DLUA_USE_POSIX \
+               MYLIBS= MYLDFLAGS=-static lua luac
+        install -Dm755 "$l/src/lua"  "$D/lua/usr/bin/lua"
+        install -Dm755 "$l/src/luac" "$D/lua/usr/bin/luac"
+        mark lua
+    fi
+    if ! have micropython; then
+        log "MicroPython $MICROPY_VER"
+        local p; p=$(unpack "$DL/micropython-$MICROPY_VER.tar.xz" micropython)
+        make -C "$p/mpy-cross" -j1 >/dev/null
+        make -C "$p/ports/unix" -j1 CC="$MUSLCC" LDFLAGS_EXTRA=-static \
+            MICROPY_PY_FFI=0 MICROPY_PY_BTREE=0 MICROPY_PY_SSL=0 MICROPY_SSL_MBEDTLS=0 \
+            MICROPY_USE_READLINE=1 >/dev/null
+        install -Dm755 "$p/ports/unix/build-standard/micropython" "$D/micropython/usr/bin/micropython"
+        mark micropython
+    fi
+}
+
+# --------------------------------------------------------------------------
+stage_rootfs() {
+    log "Menyusun root filesystem"
+    rm -rf "$ROOTFS"; mkdir -p "$ROOTFS"
+    cd "$ROOTFS"
+    mkdir -p bin sbin lib usr/bin usr/sbin usr/lib usr/share etc dev proc sys tmp run \
+             root home mnt media var/log var/run var/tmp opt
+    chmod 1777 tmp var/tmp; chmod 700 root
+    cp -a "$W/busybox-install/." "$ROOTFS/"
+    rm -f "$ROOTFS/linuxrc"
+    ln -sf /bin/busybox init
+
+    # overlay konfigurasi milik Senja
+    cp -a "$SRC/rootfs/." "$ROOTFS/"
+    chmod +x "$ROOTFS"/etc/init.d/* "$ROOTFS"/usr/bin/* "$ROOTFS"/usr/share/udhcpc/* 2>/dev/null || true
+
+    cat > etc/os-release <<EOF
+NAME="$DISTRO_NAME"
+ID=$DISTRO_ID
+VERSION_ID=$DISTRO_VERSION
+PRETTY_NAME="$DISTRO_NAME $DISTRO_VERSION"
+HOME_URL="https://senja-linux.online"
+EOF
+    echo "$DISTRO_NAME $DISTRO_VERSION \\n \\l" > etc/issue
+
+    # desktop + font
+    install -Dm755 "$W/sde/sde" usr/bin/sde
+    mkdir -p usr/share/fonts/senja
+    cp "$W"/fonts/*.ttf usr/share/fonts/senja/
+
+    # libc (untuk program yang dibuat di dalam Senja dengan tcc)
+    mkdir -p usr/include usr/lib
+    cp -a "$SYSROOT/usr/include/." usr/include/
+    rm -rf usr/include/{drm,rdma,sound,video,xen,scsi,mtd,misc}
+    cp -a "$SYSROOT"/usr/lib/*.a "$SYSROOT"/usr/lib/*.o usr/lib/
+    cp -a "$SYSROOT/usr/lib/libc.so" usr/lib/libc.so
+    ln -sf /usr/lib/libc.so lib/ld-musl-x86_64.so.1
+    ln -sf /usr/lib/libc.so usr/bin/ldd
+
+    # paket driver (modul + firmware GPU) dipasang di sini saat boot
+    ln -sfn /mnt/drivers/modules lib/modules
+    ln -sfn /mnt/drivers/firmware lib/firmware
+
+    # tool coding
+    for d in tcc make lua micropython; do cp -a "$W/devtools/$d/." "$ROOTFS/"; done
+    ln -sf tcc usr/bin/cc
+    ln -sf micropython usr/bin/python
+    ln -sf micropython usr/bin/mpy
+
+    # rapikan: strip semua ELF
+    find "$ROOTFS" -type f \( -perm -u+x -o -name '*.so' \) -exec sh -c \
+        'file -b "$1" | grep -q "^ELF" && strip --strip-unneeded "$1" 2>/dev/null || true' _ {} \;
+
+    du -sh "$ROOTFS"
+}
+
+# --------------------------------------------------------------------------
+stage_kernel() {
+    log "Kernel Linux $LINUX_VER (+ initramfs tertanam)"
+    local k=$W/src/linux
+    [ -f "$k/Makefile" ] || k=$(unpack "$DL/linux-$LINUX_VER.tar.xz" linux)
+    cat > "$W/initramfs.list" <<EOF
+dir /dev 0755 0 0
+nod /dev/console 0600 0 0 c 5 1
+nod /dev/null 0666 0 0 c 1 3
+nod /dev/tty0 0620 0 0 c 4 0
+EOF
+    if [ ! -f "$k/.config" ] || [ "$SRC/config/kernel.fragment" -nt "$k/.config" ]; then
+        make -C "$k" ARCH=x86_64 tinyconfig >/dev/null
+        cp "$SRC/config/kernel.fragment" "$W/kernel.fragment"
+        echo "CONFIG_INITRAMFS_SOURCE=\"$ROOTFS $W/initramfs.list\"" >> "$W/kernel.fragment"
+        (cd "$k" && KCONFIG_CONFIG=.config scripts/kconfig/merge_config.sh -m .config "$W/kernel.fragment" >/dev/null)
+        make -C "$k" ARCH=x86_64 olddefconfig >/dev/null
+        # periksa opsi penting benar-benar aktif
+        local miss=0 opt
+        while IFS= read -r opt; do
+            [[ $opt =~ ^(CONFIG_[A-Za-z0-9_]+)=([ym])$ ]] || continue
+            grep -q "^${BASH_REMATCH[1]}=${BASH_REMATCH[2]}" "$k/.config" || { echo "  ! tidak aktif: ${BASH_REMATCH[1]}=${BASH_REMATCH[2]}"; miss=1; }
+        done < "$SRC/config/kernel.fragment"
+        [ $miss = 0 ] || echo "  (opsi di atas tidak tersedia / tergantung opsi lain)"
+    fi
+    cp "$SRC/config/logo_senja_clut224.ppm" "$k/drivers/video/logo/logo_linux_clut224.ppm"
+    # initramfs selalu dibangun ulang dari ROOTFS terbaru
+    rm -f "$k/usr/initramfs_data.cpio" "$k"/usr/.initramfs_data.cpio.d
+    make -C "$k" ARCH=x86_64 -j"$JOBS" bzImage modules 2>&1 | grep -E 'error|Error|warning: (unmet|override)' || true
+    test -f "$k/arch/x86/boot/bzImage"
+    test -f "$k/modules.order"
+    cp "$k/arch/x86/boot/bzImage" "$W/vmlinuz"
+    ls -la "$W/vmlinuz"
+}
+
+# --------------------------------------------------------------------------
+# Paket driver: modul GPU + firmware yang dibutuhkannya, dalam satu squashfs.
+# Di ISO "lengkap" berada di /senja/drivers.sqfs dan dipasang saat boot.
+stage_drivers() {
+    log "Paket driver GPU (modul + firmware)"
+    local k=$W/src/linux P=$W/drvpack kver
+    kver=$(make -s -C "$k" kernelrelease)
+    rm -rf "$P"; mkdir -p "$P/root/modules"
+    make -C "$k" ARCH=x86_64 INSTALL_MOD_PATH="$P/inst" INSTALL_MOD_STRIP=1 modules_install >/dev/null
+    mv "$(find "$P/inst" -maxdepth 3 -type d -name "$kver" | head -1)" "$P/root/modules/$kver"
+    rm -rf "$P/inst" "$P/root/modules/$kver"/{build,source}
+    test -s "$P/root/modules/$kver/modules.alias"
+    find "$P/root/modules" -name '*.ko' -exec modinfo -F firmware {} + | sort -u > "$P/fw.list"
+    python3 "$SRC/build/pick-firmware.py" "$W/src/linux-firmware" "$FIRMWARE_TAG" "$FIRMWARE_GIT" \
+        "$P/fw.list" "$P/root/firmware"
+    echo "  modul: $(find "$P/root/modules" -name '*.ko' | wc -l) berkas, $(du -sh "$P/root/modules" | cut -f1)"
+    rm -f "$W/drivers.sqfs"
+    mksquashfs "$P/root" "$W/drivers.sqfs" -comp xz -b 1M -noappend -all-root -quiet
+    ls -la "$W/drivers.sqfs"
+}
+
+# --------------------------------------------------------------------------
+stage_iso() {
+    log "Membuat ISO hybrid (BIOS + UEFI)"
+    local s=$W/src/syslinux
+    [ -f "$s/bios/core/isolinux.bin" ] || s=$(unpack "$DL/syslinux-$SYSLINUX_VER.tar.xz" syslinux)
+    local I=$W/iso; rm -rf "$I"; mkdir -p "$I/boot/isolinux" "$I/EFI/BOOT"
+    cp "$W/vmlinuz" "$I/boot/vmlinuz"
+    cp "$s/bios/core/isolinux.bin" "$s/bios/com32/elflink/ldlinux/ldlinux.c32" "$I/boot/isolinux/"
+    cp "$SRC/iso/isolinux.cfg" "$I/boot/isolinux/"
+
+    # UEFI: kernel dengan EFI stub langsung dipakai sebagai BOOTX64.EFI
+    local efi=$W/efi.img sz
+    sz=$(( $(stat -c %s "$W/vmlinuz") / 1024 + 512 ))
+    rm -f "$efi"; mkfs.vfat -C -n SENJAEFI "$efi" "$sz" >/dev/null
+    mmd -i "$efi" ::/EFI ::/EFI/BOOT
+    mcopy -i "$efi" "$W/vmlinuz" ::/EFI/BOOT/BOOTX64.EFI
+    cp "$efi" "$I/boot/efi.img"
+
+    mkiso() {
+        xorriso -as mkisofs -quiet -o "$1" -V SENJA -J -R \
+            -isohybrid-mbr "$s/bios/mbr/isohdpfx.bin" \
+            -c boot/isolinux/boot.cat -b boot/isolinux/isolinux.bin \
+            -no-emul-boot -boot-load-size 4 -boot-info-table \
+            -eltorito-alt-boot -e boot/efi.img -no-emul-boot -isohybrid-gpt-basdat \
+            "$I"
+    }
+    # mini: tanpa paket driver (untuk VM & paket portable)
+    mkiso "$OUT/senja-$DISTRO_VERSION-x86_64-mini.iso"
+    # lengkap: + driver GPU asli & firmware (untuk PC/laptop)
+    if [ -f "$W/drivers.sqfs" ]; then
+        mkdir -p "$I/senja"; cp "$W/drivers.sqfs" "$I/senja/drivers.sqfs"
+        mkiso "$OUT/senja-$DISTRO_VERSION-x86_64.iso"
+    fi
+    cp "$W/vmlinuz" "$OUT/vmlinuz"
+    ls -la "$OUT"
+}
+
+# --------------------------------------------------------------------------
+run_stage() {
+    case "$1" in
+        fetch)    stage_fetch ;;
+        musl)     stage_musl ;;
+        busybox)  stage_busybox ;;
+        fonts)    stage_fonts ;;
+        desktop)  stage_desktop ;;
+        devtools) stage_devtools ;;
+        rootfs)   stage_rootfs ;;
+        kernel)   stage_kernel ;;
+        drivers)  stage_drivers ;;
+        iso)      stage_iso ;;
+        all)      for s in fetch musl busybox fonts desktop devtools rootfs kernel drivers iso; do run_stage $s; done ;;
+        clean)    rm -rf "${W:?}/rootfs" "${W:?}/sde" "${W:?}/iso" "${W:?}/src" "${W:?}/.stamps" "${OUT:?}"/*.iso ;;
+        *) echo "stage tidak dikenal: $1" >&2; exit 1 ;;
+    esac
+}
+
+[ $# -gt 0 ] || set -- all
+for st in "$@"; do run_stage "$st"; done

@@ -1,0 +1,7 @@
+# Senja Linux - BusyBox init
+::sysinit:/etc/init.d/rcS
+tty1::respawn:/usr/bin/sde-session
+tty2::askfirst:-/bin/sh -l
+tty3::askfirst:-/bin/sh -l
+::ctrlaltdel:/sbin/reboot
+::shutdown:/etc/init.d/rcK

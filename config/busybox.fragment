@@ -1,0 +1,33 @@
+## Senja Linux - konfigurasi BusyBox (ditimpakan di atas `make defconfig`)
+CONFIG_STATIC=y
+CONFIG_FEATURE_SH_STANDALONE=n
+# 'tc' tidak bisa di-compile dengan header kernel baru
+# CONFIG_TC is not set
+# CONFIG_FEATURE_TC_INGRESS is not set
+# tidak dibutuhkan / tidak cocok dengan musl
+# CONFIG_SELINUX is not set
+# CONFIG_PAM is not set
+# CONFIG_FEATURE_MOUNT_NFS is not set
+CONFIG_FEATURE_EDITING_SAVEHISTORY=y
+CONFIG_FEATURE_EDITING_FANCY_PROMPT=y
+CONFIG_FEATURE_VI_COLON=y
+CONFIG_FEATURE_VI_SEARCH=y
+CONFIG_FEATURE_VI_UNDO=y
+# modutils lengkap: modprobe membaca modules.dep/modules.alias dari depmod
+# (modprobe-small butuh menulis cache, padahal paket driver read-only)
+# CONFIG_MODPROBE_SMALL is not set
+CONFIG_INSMOD=y
+CONFIG_RMMOD=y
+CONFIG_LSMOD=y
+CONFIG_FEATURE_LSMOD_PRETTY_2_6_OUTPUT=y
+CONFIG_MODPROBE=y
+CONFIG_FEATURE_MODPROBE_BLACKLIST=y
+CONFIG_DEPMOD=y
+CONFIG_MODINFO=y
+CONFIG_FEATURE_2_4_MODULES=n
+CONFIG_FEATURE_INSMOD_TRY_MMAP=y
+CONFIG_FEATURE_CHECK_TAINTED_MODULE=y
+CONFIG_FEATURE_MODUTILS_ALIAS=y
+CONFIG_FEATURE_MODUTILS_SYMBOLS=y
+CONFIG_DEFAULT_MODULES_DIR="/lib/modules"
+CONFIG_DEFAULT_DEPMOD_FILE="modules.dep"

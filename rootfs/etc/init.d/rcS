@@ -1,0 +1,100 @@
+#!/bin/sh
+# Senja Linux - skrip boot
+export PATH=/usr/bin:/usr/sbin:/bin:/sbin
+
+mount -t proc  proc /proc
+mount -t sysfs sys  /sys
+mount -t devtmpfs dev /dev 2>/dev/null
+mkdir -p /dev/pts /dev/shm
+mount -t devpts devpts /dev/pts -o gid=5,mode=620
+mount -t tmpfs  shm /dev/shm -o mode=1777
+mount -t tmpfs  run /run -o mode=755
+mount -t tmpfs  tmp /tmp -o mode=1777
+ln -sf /proc/self/fd /dev/fd 2>/dev/null
+ln -sf /proc/mounts /etc/mtab
+ln -sf /proc/self/fd/0 /dev/stdin; ln -sf /proc/self/fd/1 /dev/stdout; ln -sf /proc/self/fd/2 /dev/stderr
+
+echo 1 > /proc/sys/kernel/printk 2>/dev/null
+hostname -F /etc/hostname
+hwclock -s -u 2>/dev/null
+
+# layar boot (logo + progress) selama sistem disiapkan
+[ -e /dev/fb0 ] && /usr/bin/sde --splash 20 2>/dev/null
+
+# hotplug: biar device baru (USB dll.) dapat node + izin yang benar
+[ -e /proc/sys/kernel/hotplug ] && echo /sbin/mdev > /proc/sys/kernel/hotplug
+mdev -s 2>/dev/null
+
+# ---- deteksi hardware -------------------------------------------------------
+# ISO "lengkap" membawa /senja/drivers.sqfs (modul GPU + firmware). Cari media
+# boot, pasang paket itu, lalu muat driver untuk setiap perangkat PCI/USB yang
+# belum punya driver (Intel/AMD/NVIDIA). Tanpa paket: tetap jalan dengan
+# framebuffer firmware.
+mkdir -p /mnt/media /mnt/drivers
+find_drivers() {
+    for d in /dev/sr[0-9] /dev/sd[a-z] /dev/vd[a-z] /dev/nvme[0-9]n[0-9] /dev/mmcblk[0-9]; do
+        [ -b "$d" ] || continue
+        mount -t iso9660 -o ro "$d" /mnt/media 2>/dev/null || continue
+        if [ -f /mnt/media/boot/vmlinuz ]; then
+            media=$d
+            [ -f /mnt/media/senja/drivers.sqfs ] &&
+                mount -t squashfs -o ro,loop /mnt/media/senja/drivers.sqfs /mnt/drivers 2>/dev/null &&
+                return 0
+        fi
+        umount /mnt/media
+    done
+    return 1
+}
+media= ; i=0
+while ! find_drivers; do
+    # media Senja tanpa paket driver (ISO mini) atau mesin virtual: tak perlu menunggu
+    [ -n "$media" ] && break
+    grep -q '^flags.* hypervisor' /proc/cpuinfo && break
+    # flashdisk USB baru muncul beberapa saat setelah kernel jalan
+    i=$((i + 1)); [ $i -gt 16 ] && break
+    sleep 0.5
+done
+{
+    echo "media: ${media:-tidak ditemukan}"
+    if mountpoint -q /mnt/drivers; then
+        echo "paket driver: terpasang"
+        [ -e /dev/fb0 ] && /usr/bin/sde --splash 35 2>/dev/null
+        for dev in /sys/bus/pci/devices/* /sys/bus/usb/devices/*; do
+            [ -f "$dev/modalias" ] && [ ! -e "$dev/driver" ] || continue
+            /usr/bin/senja-modload "$(cat "$dev/modalias")" && [ -e "$dev/driver" ] &&
+                echo "driver: ${dev##*/} -> $(basename "$(readlink "$dev/driver")")"
+        done
+    else
+        echo "paket driver: tidak ada"
+    fi
+} > /run/senja-hw.log 2>&1
+
+# penyimpanan persisten: partisi berlabel SENJA_DATA dipasang sebagai /root
+data=$(findfs LABEL=SENJA_DATA 2>/dev/null)
+if [ -n "$data" ]; then
+    mkdir -p /mnt/data
+    if mount "$data" /mnt/data 2>/dev/null; then
+        mkdir -p /mnt/data/home
+        [ -f /mnt/data/home/.profile ] || cp -a /root/. /mnt/data/home/
+        mount --bind /mnt/data/home /root
+    fi
+fi
+
+[ -e /dev/fb0 ] || sleep 1      # driver GPU baru: beri waktu membuat fb0
+[ -e /dev/fb0 ] && /usr/bin/sde --splash 55 2>/dev/null
+
+# jaringan: semua kartu kabel / USB tethering pakai DHCP
+ip link set lo up
+for n in /sys/class/net/*; do
+    n=${n##*/}
+    case "$n" in lo) continue;; esac
+    ip link set "$n" up 2>/dev/null
+    udhcpc -b -S -i "$n" -s /usr/share/udhcpc/default.script >/dev/null 2>&1
+done
+
+[ -e /dev/fb0 ] && /usr/bin/sde --splash 80 2>/dev/null
+
+# shell debug lewat serial bila diminta (console=ttyS0)
+if grep -q 'console=ttyS0' /proc/cmdline && [ -c /dev/ttyS0 ]; then
+    setsid sh -c 'exec /bin/sh -l </dev/ttyS0 >/dev/ttyS0 2>&1' &
+fi

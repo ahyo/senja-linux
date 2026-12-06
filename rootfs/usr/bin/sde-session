@@ -1,0 +1,26 @@
+#!/bin/sh
+# Menjalankan Senja Desktop di tty1. Bila desktop gagal (mis. tidak ada
+# framebuffer), jatuh ke shell teks agar sistem tetap bisa dipakai.
+export HOME=/root USER=root LOGNAME=root SHELL=/bin/sh
+export PATH=/usr/bin:/usr/sbin:/bin:/sbin
+export TERM=linux LANG=C.UTF-8
+cd "$HOME"
+i=0
+while [ ! -e /dev/fb0 ] && [ $i -lt 30 ]; do sleep 0.1; i=$((i+1)); done
+if [ -e /dev/fb0 ]; then
+    /usr/bin/sde 2>/tmp/sde.log
+    st=$?
+    /usr/bin/sde --reset-tty 2>/dev/null
+    clear
+    if [ $st = 0 ]; then
+        echo "Anda keluar dari Senja Desktop."
+    else
+        echo "Senja Desktop berhenti dengan kode $st (lihat /tmp/sde.log)."
+    fi
+    echo "Ketik 'exit' untuk kembali ke desktop."
+    exec /bin/sh -l
+else
+    echo "Framebuffer tidak ditemukan - masuk mode teks."
+fi
+echo "Ketik 'exit' untuk mencoba desktop lagi."
+exec /bin/sh -l

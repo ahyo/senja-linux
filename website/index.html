@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Senja Linux: a tiny, beautiful Linux for coding</title>
+<meta name="description" content="Senja Linux is a 15 MB independent Linux distribution with a polished desktop, built from source, made for coding. Try it on Windows or Linux with no emulator to install.">
+<meta property="og:title" content="Senja Linux">
+<meta property="og:description" content="A 15 MB Linux with a polished desktop, built from scratch for coding. Runs in RAM.">
+<meta property="og:image" content="https://senja-linux.online/img/og.jpg">
+<meta property="og:url" content="https://senja-linux.online/">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/Inter-Regular.woff2" as="font" type="font/woff2" crossorigin>
+<style>
+@font-face{font-family:Inter;src:url(fonts/Inter-Regular.woff2) format("woff2");font-weight:400;font-display:swap}
+@font-face{font-family:Inter;src:url(fonts/Inter-SemiBold.woff2) format("woff2");font-weight:600;font-display:swap}
+@font-face{font-family:"JetBrains Mono";src:url(fonts/JetBrainsMono-Regular.woff2) format("woff2");font-display:swap}
+:root{
+  --bg:#120c22;--bg2:#1a1230;--card:#211839;--line:#33284f;
+  --text:#efe9fb;--muted:#a99cc6;--dim:#7d71a0;
+  --sun:#ffb066;--rose:#f0637a;--violet:#8b5cf6;
+  --grad:linear-gradient(120deg,#ffb066 0%,#f0637a 45%,#8b5cf6 100%);
+  --radius:16px;--mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.6 Inter,system-ui,-apple-system,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
+a{color:var(--sun);text-decoration:none}
+a:hover{text-decoration:underline}
+code,kbd,pre{font-family:var(--mono);font-size:.88em}
+code{background:#2a2046;padding:.12em .4em;border-radius:6px}
+kbd{background:#2a2046;border:1px solid var(--line);border-bottom-width:2px;padding:.05em .45em;border-radius:6px;white-space:nowrap}
+.wrap{max-width:1120px;margin:0 auto;padding:0 24px}
+h1,h2,h3{line-height:1.2;margin:0 0 .5em;font-weight:600;letter-spacing:-.02em}
+h2{font-size:clamp(28px,4vw,40px)}
+h3{font-size:19px}
+p{margin:0 0 1em}
+.muted{color:var(--muted)}
+.grad{background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent}
+
+/* nav */
+nav{position:sticky;top:0;z-index:10;background:rgba(18,12,34,.78);backdrop-filter:saturate(160%) blur(14px);-webkit-backdrop-filter:saturate(160%) blur(14px);border-bottom:1px solid rgba(255,255,255,.06)}
+nav .wrap{display:flex;align-items:center;height:56px;gap:28px}
+.brand{display:flex;align-items:center;gap:10px;color:var(--text);font-weight:600}
+.brand:hover{text-decoration:none}
+.brand svg{width:26px;height:26px}
+nav .links{display:flex;gap:22px;margin-left:auto;font-size:14.5px}
+nav .links a{color:var(--muted)}
+nav .links a:hover{color:var(--text);text-decoration:none}
+@media(max-width:720px){nav .links a:not(.btn-sm){display:none}}
+.btn-sm{background:var(--text);color:var(--bg)!important;padding:6px 14px;border-radius:99px;font-weight:600}
+
+/* hero */
+.hero{position:relative;overflow:hidden;padding:84px 0 40px;text-align:center}
+.hero:before{content:"";position:absolute;inset:-40% -20% auto;height:900px;background:radial-gradient(closest-side,rgba(240,99,122,.35),transparent 70%),radial-gradient(closest-side at 70% 40%,rgba(139,92,246,.35),transparent 70%);filter:blur(10px);z-index:-1}
+.pill{display:inline-flex;gap:8px;align-items:center;font-size:13.5px;color:var(--muted);border:1px solid var(--line);background:rgba(255,255,255,.03);padding:5px 14px;border-radius:99px;margin-bottom:26px}
+.pill b{color:var(--text);font-weight:600}
+.hero h1{font-size:clamp(40px,7vw,76px);margin-bottom:18px}
+.hero .lead{font-size:clamp(17px,2.2vw,21px);color:var(--muted);max-width:680px;margin:0 auto 34px}
+.cta{display:flex;gap:12px;justify-content:center;flex-wrap:wrap}
+.btn{display:inline-flex;align-items:center;gap:10px;padding:13px 22px;border-radius:12px;font-weight:600;font-size:15.5px;border:1px solid transparent;transition:transform .15s,box-shadow .15s}
+.btn:hover{text-decoration:none;transform:translateY(-1px)}
+.btn-primary{background:var(--grad);color:#1a0f24;box-shadow:0 10px 30px -10px rgba(240,99,122,.7)}
+.btn-ghost{border-color:var(--line);color:var(--text);background:rgba(255,255,255,.03)}
+.btn svg{width:18px;height:18px}
+.hint{font-size:13.5px;color:var(--dim);margin-top:14px}
+.shot{margin:56px auto 0;max-width:1040px;border-radius:14px;overflow:hidden;box-shadow:0 40px 80px -20px rgba(0,0,0,.7),0 0 0 1px rgba(255,255,255,.08)}
+.shot img{display:block;width:100%;height:auto}
+
+/* stats */
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:1px;background:var(--line);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;margin:56px 0 0}
+.stats div{background:var(--bg2);padding:22px 20px;text-align:center}
+.stats b{display:block;font-size:30px;font-weight:600;letter-spacing:-.02em}
+.stats span{color:var(--muted);font-size:14px}
+@media(max-width:720px){.stats{grid-template-columns:repeat(2,1fr)}}
+
+section{padding:96px 0 0}
+.head{max-width:720px;margin-bottom:40px}
+.head p{color:var(--muted);font-size:18px}
+
+/* features */
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+@media(max-width:900px){.grid{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:600px){.grid{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:24px}
+.card .ic{width:42px;height:42px;border-radius:11px;display:grid;place-items:center;margin-bottom:16px;font-size:20px}
+.card p{color:var(--muted);margin:0;font-size:15px}
+
+/* gallery */
+.gallery{display:grid;grid-template-columns:repeat(2,1fr);gap:22px}
+@media(max-width:760px){.gallery{grid-template-columns:1fr}}
+figure{margin:0}
+figure a{display:block;border-radius:12px;overflow:hidden;box-shadow:0 20px 40px -18px rgba(0,0,0,.8),0 0 0 1px rgba(255,255,255,.07);transition:transform .2s}
+figure a:hover{transform:scale(1.012)}
+figure img{display:block;width:100%;height:auto}
+figcaption{color:var(--muted);font-size:14.5px;margin-top:10px}
+
+/* downloads */
+.dl{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+@media(max-width:900px){.dl{grid-template-columns:1fr}}
+.dl .card{display:flex;flex-direction:column}
+.dl .card.feat{border-color:rgba(240,99,122,.6);background:linear-gradient(180deg,rgba(240,99,122,.12),var(--card) 60%)}
+.dl h3{display:flex;align-items:center;gap:10px}
+.dl h3 svg{width:22px;height:22px}
+.dl ol{margin:14px 0 20px;padding-left:20px;color:var(--muted);font-size:14.5px}
+.dl ol li{margin:4px 0}
+.dl .btn{margin-top:auto;justify-content:center}
+.size{font-size:13px;color:var(--dim);font-weight:400}
+.sha{margin-top:26px;font-size:13.5px;color:var(--dim)}
+.sha pre{background:var(--bg2);border:1px solid var(--line);border-radius:12px;padding:14px 16px;overflow-x:auto;color:var(--muted);margin:10px 0 0}
+
+/* tabs-like run guide */
+.steps{display:grid;grid-template-columns:repeat(2,1fr);gap:18px}
+@media(max-width:820px){.steps{grid-template-columns:1fr}}
+pre.term{background:#0d0919;border:1px solid var(--line);border-radius:12px;padding:16px 18px;overflow-x:auto;margin:12px 0 0;color:#d8d0ee;line-height:1.55}
+pre.term .p{color:var(--sun)}
+pre.term .c{color:var(--dim)}
+
+/* table */
+table{width:100%;border-collapse:collapse;font-size:15px}
+th,td{text-align:left;padding:12px 14px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--dim);font-weight:600;font-size:13px;text-transform:uppercase;letter-spacing:.06em}
+td:first-child{color:var(--text);font-weight:600;white-space:nowrap}
+td{color:var(--muted)}
+.tbl{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;overflow-x:auto}
+.tbl tr:last-child td{border-bottom:0}
+
+/* keys */
+.keys{display:grid;grid-template-columns:repeat(2,1fr);gap:0 40px}
+@media(max-width:720px){.keys{grid-template-columns:1fr}}
+.keys div{display:flex;justify-content:space-between;gap:16px;padding:10px 0;border-bottom:1px solid var(--line);font-size:15px}
+.keys span{color:var(--muted)}
+
+/* faq */
+details{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:0 20px;margin-bottom:12px}
+summary{cursor:pointer;list-style:none;padding:18px 0;font-weight:600;display:flex;justify-content:space-between;gap:16px}
+summary::-webkit-details-marker{display:none}
+summary:after{content:"+";color:var(--dim);font-weight:400;font-size:20px;line-height:1}
+details[open] summary:after{content:"\2212"}
+details p,details ul{color:var(--muted);margin:0 0 18px}
+details ul{padding-left:20px}
+
+footer{margin-top:110px;border-top:1px solid var(--line);padding:36px 0 50px;color:var(--dim);font-size:14px}
+footer .wrap{display:flex;gap:24px;justify-content:space-between;flex-wrap:wrap}
+</style>
+</head>
+<body>
+
+<nav>
+  <div class="wrap">
+    <a class="brand" href="#top" aria-label="Senja Linux home">
+      <svg viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="lg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffb066"/><stop offset=".55" stop-color="#f0637a"/><stop offset="1" stop-color="#7c4dff"/></linearGradient></defs><rect width="64" height="64" rx="15" fill="url(#lg)"/><circle cx="32" cy="38" r="13" fill="#fff4dc"/><rect x="0" y="38" width="64" height="26" rx="0" fill="#3b1f5c" opacity=".9"/><path d="M0 44q16-6 32 0t32 0v20H0z" fill="#2a1546"/></svg>
+      Senja Linux
+    </a>
+    <div class="links">
+      <a href="#features">Features</a>
+      <a href="#screens">Screenshots</a>
+      <a href="#run">How to run</a>
+      <a href="#inside">Under the hood</a>
+      <a href="#faq">FAQ</a>
+      <a href="#about">About</a>
+      <a href="https://github.com/ahyo/senja-linux">GitHub</a>
+      <a class="btn-sm" href="#download">Download</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero" id="top">
+  <div class="wrap">
+    <div class="pill"><b>Version 0.1</b> · first public preview · December 2026</div>
+    <h1>A tiny Linux,<br><span class="grad">made for coding.</span></h1>
+    <p class="lead">Senja Linux is a 15&nbsp;MB operating system with a polished, Mac-inspired desktop, a code editor, a terminal and a C compiler built in. Every part is built from upstream source. It is not based on any other distribution.</p>
+    <div class="cta">
+      <a class="btn btn-primary" href="#download">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 19h16"/></svg>
+        Download Senja Linux
+      </a>
+      <a class="btn btn-ghost" href="#run">Try it in 2 minutes</a>
+    </div>
+    <p class="hint">Windows and Linux bundles start with one double-click. No emulator to install.</p>
+    <div class="shot"><img src="img/hero.jpg" width="1280" height="800" alt="Senja Linux desktop with the Code editor and a terminal running a Python program" fetchpriority="high"></div>
+
+    <div class="stats">
+      <div><b>15 MB</b><span>minimal ISO image</span></div>
+      <div><b>~27 MB</b><span>RAM at the desktop</span></div>
+      <div><b>~300 KB</b><span>the entire desktop</span></div>
+      <div><b>0</b><span>parent distros</span></div>
+    </div>
+  </div>
+</header>
+
+<main>
+
+<section id="features">
+  <div class="wrap">
+    <div class="head">
+      <h2>Small doesn't have to look small.</h2>
+      <p>Senja ("dusk" in Indonesian) ships a desktop written from scratch in C. It draws straight to the Linux framebuffer, with no X11, no Wayland and no toolkit. It still has rounded windows, soft shadows and a dock that magnifies under the pointer.</p>
+    </div>
+    <div class="grid">
+      <div class="card"><div class="ic" style="background:rgba(139,92,246,.18)">{ }</div><h3>Code editor with F5 to run</h3><p>Syntax highlighting for C/C++, Python, JS/TS, Go, Rust, Lua, Shell, Makefile and Markdown. Undo/redo, search, auto-indent, bracket pairing and line moves. Press <kbd>F5</kbd> to save, compile and run.</p></div>
+      <div class="card"><div class="ic" style="background:rgba(255,176,102,.16)">&gt;_</div><h3>Real terminal</h3><p>xterm-256color and truecolor emulation with scrollback, alternate screen, mouse selection, copy and paste, and font zoom. Good enough for <code>vi</code>, <code>top</code> and anything with colours.</p></div>
+      <div class="card"><div class="ic" style="background:rgba(240,99,122,.16)">C</div><h3>Compilers included</h3><p>TinyCC with musl libc compiles C in milliseconds. You also get GNU make, Lua 5.4 and MicroPython, all available as soon as the system boots.</p></div>
+      <div class="card"><div class="ic" style="background:rgba(80,200,160,.16)">⌕</div><h3>Spotlight-style search</h3><p><kbd>Alt</kbd>+<kbd>Space</kbd> finds apps and files, does arithmetic, and runs shell commands. <kbd>Alt</kbd>+<kbd>Tab</kbd> switches between windows.</p></div>
+      <div class="card"><div class="ic" style="background:rgba(100,160,255,.16)">◐</div><h3>Native GPU drivers, tear-free</h3><p>Intel, AMD and older NVIDIA cards are detected at boot and their drivers load automatically. The desktop runs at your screen's native resolution, synced to vsync, and scales up on HiDPI screens. Light and dark themes included.</p></div>
+      <div class="card"><div class="ic" style="background:rgba(255,255,255,.08)">⚡</div><h3>Runs entirely in RAM</h3><p>Kernel and root filesystem live in one file, so the whole system loads into memory and every app opens instantly. You can keep your files on a USB partition labelled <code>SENJA_DATA</code>.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="screens">
+  <div class="wrap">
+    <div class="head">
+      <h2>Take a look.</h2>
+      <p>These are unedited screenshots from Senja Linux 0.1 running in a virtual machine.</p>
+    </div>
+    <div class="gallery">
+      <figure><a href="img/desktop.jpg"><img src="img/desktop-sm.jpg" width="640" height="400" loading="lazy" alt="Clean Senja desktop with the dusk wallpaper and the dock"></a><figcaption>The desktop: menu bar, dock and the "Senja" wallpaper.</figcaption></figure>
+      <figure><a href="img/terminal.jpg"><img src="img/terminal-sm.jpg" width="640" height="400" loading="lazy" alt="Terminal compiling and running C, Python and Lua"></a><figcaption>Compile C with <code>cc</code>, then run Python and Lua, in a fresh session.</figcaption></figure>
+      <figure><a href="img/monitor.jpg"><img src="img/monitor-sm.jpg" width="640" height="400" loading="lazy" alt="Dark mode with the code editor and Activity Monitor"></a><figcaption>Dark mode with the editor and Activity Monitor.</figcaption></figure>
+      <figure><a href="img/spotlight.jpg"><img src="img/spotlight-sm.jpg" width="640" height="400" loading="lazy" alt="Spotlight search used as a calculator"></a><figcaption>Search works as a launcher, a file finder and a calculator.</figcaption></figure>
+      <figure><a href="img/settings.jpg"><img src="img/settings-sm.jpg" width="640" height="400" loading="lazy" alt="Settings window with appearance and wallpaper options"></a><figcaption>Settings for theme, wallpaper, dock, clock and time zone.</figcaption></figure>
+      <figure><a href="img/boot.jpg"><img src="img/boot-sm.jpg" width="640" height="400" loading="lazy" alt="Boot splash with logo and progress bar"></a><figcaption>Boot splash. The desktop appears a few seconds later.</figcaption></figure>
+    </div>
+  </div>
+</section>
+
+<section id="download">
+  <div class="wrap">
+    <div class="head">
+      <h2>Download</h2>
+      <p>The portable bundles include everything needed to run Senja in a window. To install on a real PC, use the ISO.</p>
+    </div>
+    <div class="dl">
+      <div class="card feat">
+        <h3><svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 5.5 10 4.5v7H3zm8-1.1L21 3v8.5H11zM3 12.5h7v7L3 18.5zm8 0h10V21l-10-1.4z"/></svg>Windows <span class="size">· 57 MB</span></h3>
+        <ol>
+          <li>Download and extract the ZIP.</li>
+          <li>Double-click <code>Start-Senja.bat</code>.</li>
+          <li>Senja boots in a window. QEMU is already included.</li>
+        </ol>
+        <a class="btn btn-primary" href="downloads/senja-linux-0.1-windows-x64.zip">Download for Windows</a>
+      </div>
+      <div class="card">
+        <h3><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>Linux &amp; macOS <span class="size">· 13 MB</span></h3>
+        <ol>
+          <li>Download and extract the tarball.</li>
+          <li>Run <code>./start-senja.sh</code>.</li>
+          <li>If QEMU is missing, the script installs it with your package manager. It uses KVM when available.</li>
+        </ol>
+        <a class="btn btn-ghost" href="downloads/senja-linux-0.1-portable-linux.tar.gz">Download for Linux / macOS</a>
+      </div>
+      <div class="card">
+        <h3><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/></svg>ISO image</h3>
+        <ol>
+          <li><b>Full</b> (47 MB): for real PCs and laptops. Includes Intel, AMD and NVIDIA GPU drivers with their firmware.</li>
+          <li><b>Mini</b> (15 MB): for virtual machines.</li>
+          <li>Both boot on BIOS and UEFI. Write to USB with Rufus, balenaEtcher or <code>dd</code>.</li>
+        </ol>
+        <a class="btn btn-ghost" href="downloads/senja-linux-0.1-x86_64.iso">Full ISO · 47 MB</a>
+        <a class="btn btn-ghost" style="margin-top:10px" href="downloads/senja-linux-0.1-x86_64-mini.iso">Mini ISO · 15 MB</a>
+      </div>
+    </div>
+    <div class="sha">
+      Source code: <a href="https://github.com/ahyo/senja-linux">github.com/ahyo/senja-linux</a> or <a href="downloads/senja-linux-0.1-src.tar.gz">senja-linux-0.1-src.tar.gz</a> (build scripts, configs, desktop) ·
+      unmodified upstream sources: <a href="downloads/upstream/">downloads/upstream/</a> ·
+      <a href="downloads/SHA256SUMS">SHA256SUMS</a>
+      <pre>0fc475aade178190f08e5b530341b735145ac19ca05920087a380c44ed185543  senja-linux-0.1-x86_64-mini.iso
+ed508d2ecaaed4dd27f4e238e4d5643bc0fd7d508e65f03f319eb83d5e6f4e6f  senja-linux-0.1-x86_64.iso
+186484bba53e92f624868db18ffc578e0a0f0fbc8ba38bfab44325c9ce5539d8  senja-linux-0.1-windows-x64.zip
+3d30892a7d3b2963aa6f9f8f4771425ad07be646eb4d44fa70d39e193edf0d1c  senja-linux-0.1-portable-linux.tar.gz
+e8c74698209efcf789ced17530ad03bb5e05d45ad46e92296beb47069bbe5e79  senja-linux-0.1-src.tar.gz</pre>
+    </div>
+  </div>
+</section>
+
+<section id="run">
+  <div class="wrap">
+    <div class="head">
+      <h2>How to run it</h2>
+      <p>Senja is a 64-bit (x86-64) system and needs about 256&nbsp;MB of RAM. The portable bundles give it 1&nbsp;GB.</p>
+    </div>
+    <div class="steps">
+      <div class="card">
+        <h3>Windows 10 / 11</h3>
+        <p class="muted">Extract the ZIP anywhere and double-click <code>Start-Senja.bat</code>. If Windows SmartScreen shows a warning, choose <i>More info → Run anyway</i>.</p>
+        <p class="muted">For full speed, turn on <b>Windows Hypervisor Platform</b> under <i>Turn Windows features on or off</i> and restart. Without it Senja still runs, just more slowly.</p>
+      </div>
+      <div class="card">
+        <h3>Linux / macOS</h3>
+<pre class="term"><span class="p">$</span> tar xzf senja-linux-0.1-portable-linux.tar.gz
+<span class="p">$</span> cd senja-linux-0.1
+<span class="p">$</span> ./start-senja.sh</pre>
+        <p class="muted" style="margin-top:12px">On Linux, add yourself to the <code>kvm</code> group for hardware acceleration.</p>
+      </div>
+      <div class="card">
+        <h3>USB stick (real hardware)</h3>
+<pre class="term"><span class="c"># Linux / macOS. Use the full ISO. This erases the stick!</span>
+<span class="p">$</span> sudo dd if=senja-linux-0.1-x86_64.iso of=/dev/sdX bs=4M conv=fsync</pre>
+        <p class="muted" style="margin-top:12px">On Windows, use <a href="https://rufus.ie">Rufus</a> in "DD image" mode or <a href="https://etcher.balena.io">balenaEtcher</a>. Turn off Secure Boot, because the image is not signed. If the screen stays black after the logo, type <code>safe</code> at the <code>boot:</code> prompt.</p>
+      </div>
+      <div class="card">
+        <h3>Your own VM</h3>
+<pre class="term"><span class="p">$</span> qemu-system-x86_64 -m 1G -accel kvm -vga std \
+    -device qemu-xhci -device usb-tablet \
+    -cdrom senja-linux-0.1-x86_64-mini.iso</pre>
+        <p class="muted" style="margin-top:12px">VirtualBox and VMware also work. Choose "Other Linux (64-bit)".</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="keys">
+  <div class="wrap">
+    <div class="head"><h2>Keyboard shortcuts</h2><p>The <kbd>Super</kbd> key is the Windows / ⌘ key.</p></div>
+    <div class="keys">
+      <div><span>Search apps, files, run commands</span><b><kbd>Alt</kbd> + <kbd>Space</kbd></b></div>
+      <div><span>Save, compile &amp; run (editor)</span><b><kbd>F5</kbd></b></div>
+      <div><span>New terminal</span><b><kbd>Super</kbd> + <kbd>Enter</kbd></b></div>
+      <div><span>Toggle comment</span><b><kbd>Ctrl</kbd> + <kbd>/</kbd></b></div>
+      <div><span>New file manager window</span><b><kbd>Super</kbd> + <kbd>E</kbd></b></div>
+      <div><span>Duplicate line</span><b><kbd>Ctrl</kbd> + <kbd>D</kbd></b></div>
+      <div><span>Switch windows</span><b><kbd>Alt</kbd> + <kbd>Tab</kbd></b></div>
+      <div><span>Move line up / down</span><b><kbd>Alt</kbd> + <kbd>↑</kbd> / <kbd>↓</kbd></b></div>
+      <div><span>Close window / quit app</span><b><kbd>Super</kbd> + <kbd>W</kbd> / <kbd>Q</kbd></b></div>
+      <div><span>Copy / paste in terminal</span><b><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>C</kbd> / <kbd>V</kbd></b></div>
+      <div><span>Maximize / minimize</span><b><kbd>Super</kbd> + <kbd>↑</kbd> / <kbd>M</kbd></b></div>
+      <div><span>Drop to text console</span><b><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>⌫</kbd></b></div>
+    </div>
+  </div>
+</section>
+
+<section id="inside">
+  <div class="wrap">
+    <div class="head">
+      <h2>Under the hood</h2>
+      <p>No parent distro and no package repository. A set of build scripts fetches upstream sources from their official sites and compiles everything in a clean container.</p>
+    </div>
+    <div class="tbl">
+      <table>
+        <thead><tr><th>Component</th><th>What Senja uses</th></tr></thead>
+        <tbody>
+          <tr><td>Kernel</td><td>Linux 6.18 LTS with a custom minimal config. No modules, and the root filesystem is embedded as an initramfs. One file boots via BIOS (ISOLINUX) or UEFI (EFI stub).</td></tr>
+          <tr><td>C library</td><td>musl 1.2.6</td></tr>
+          <tr><td>Userland</td><td>BusyBox 1.37, statically linked (shell, coreutils, networking, <code>vi</code>, …)</td></tr>
+          <tr><td>Desktop</td><td>Senja Desktop: window manager, compositor, terminal, editor, file manager, activity monitor and settings in one ~300&nbsp;KB static binary. It uses the Linux framebuffer and evdev directly.</td></tr>
+          <tr><td>Dev tools</td><td>TinyCC (C compiler), GNU make 4.4, Lua 5.4, MicroPython 1.29</td></tr>
+          <tr><td>Fonts</td><td>Inter and JetBrains Mono (SIL OFL), subset to keep them small</td></tr>
+          <tr><td>Graphics</td><td>DRM/KMS with page flipping on vsync. Native drivers for Intel (i915, xe), AMD (amdgpu, radeon) and NVIDIA up to GTX 10-series (nouveau) are loaded automatically by PCI ID from a compressed driver pack that holds only the firmware those drivers need. VM drivers (bochs, virtio-gpu, VMware) are built in, and the firmware framebuffer is the fallback.</td></tr>
+          <tr><td>Hardware info</td><td>Run <code>senja-hw</code> to see the detected hardware and the driver each device uses.</td></tr>
+          <tr><td>Networking</td><td>Wired Ethernet (Intel, Realtek, virtio) and USB tethering from a phone, set up by DHCP at boot</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section id="about">
+  <div class="wrap">
+    <div class="head">
+      <h2>About</h2>
+      <p>Senja Linux is an independent project. It started as an experiment in how small a complete, good-looking coding environment could be. Everything is built from upstream source, and the desktop was written from scratch.</p>
+    </div>
+    <div class="card" style="display:flex;flex-wrap:wrap;gap:16px 40px;align-items:center;justify-content:space-between">
+      <div>
+        <h3 style="margin-bottom:4px">Contact</h3>
+        <p class="muted" style="margin:0">Questions, bug reports, hardware that doesn't boot, or ideas: send an email.</p>
+      </div>
+      <a class="btn btn-ghost" href="mailto:ahyo.haryanto@gmail.com">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg>
+        ahyo.haryanto@gmail.com
+      </a>
+    </div>
+  </div>
+</section>
+
+<section id="faq">
+  <div class="wrap">
+    <div class="head"><h2>FAQ</h2></div>
+    <details><summary>Is Senja based on TinyCore, Alpine or Debian?</summary><p>No. Senja doesn't reuse another distribution's packages, scripts or repositories. The kernel, libc, BusyBox and tools are compiled from their original upstream releases, and the desktop, init scripts and build system were written for Senja.</p></details>
+    <details><summary>What language is the interface in?</summary><p>In version 0.1 the desktop's menus and labels are in Indonesian, because the project started there. Keyboard shortcuts and the code tools work the same in any language. An English interface is planned for the next release.</p></details>
+    <details><summary>Can I install other apps, like a browser or LibreOffice?</summary><p>Not yet. 0.1 has no package manager, and the desktop does not run X11 or Wayland apps, so large GUI apps like LibreOffice or Firefox won't start. Command-line programs written in C can be compiled right on the system with <code>cc</code> and <code>make</code>. A package manager and an optional X11 compatibility layer are on the roadmap.</p></details>
+    <details><summary>Will my files be saved?</summary><p>By default Senja is a live system, so changes are gone after you shut it down. To keep your home folder, create a partition (ext4, FAT or exFAT) labelled <code>SENJA_DATA</code>, for example on the same USB stick. Senja mounts it as <code>/root</code> automatically at every boot.</p></details>
+    <details><summary>Which graphics cards are supported?</summary><p>The full ISO detects Intel (HD/UHD/Iris/Arc), AMD Radeon and NVIDIA cards up to the GTX 10-series at boot and loads their native drivers. The desktop then runs at your monitor's native resolution and is synced to vsync, so there is no tearing. NVIDIA RTX cards (Turing and newer) need firmware that is too large to include, so they use the firmware framebuffer instead, which still works but runs at the resolution the firmware picked. Drawing is still done on the CPU; there is no 3D acceleration yet.</p></details>
+    <details><summary>The screen goes black after the boot logo. What now?</summary><p>That means a GPU driver didn't work with your card. Reboot, type <code>safe</code> at the <code>boot:</code> prompt and press Enter. Senja then skips the native drivers and uses the firmware framebuffer. The <code>boot:</code> prompt appears when booting in BIOS/CSM mode. If you use UEFI and the screen is black, use the mini ISO, which has no native GPU drivers. Please email the output of <code>senja-hw</code> so the card can be fixed.</p></details>
+    <details><summary>Does it support Wi-Fi or sound?</summary><p>Not in 0.1. Wi-Fi needs extra firmware, so use a cable or USB tethering from your phone for now. Both are planned and will use the same driver pack mechanism as the GPU drivers.</p></details>
+    <details><summary>Is the "python" command real Python?</summary><p>It is MicroPython 1.29, a compact implementation of Python 3. It covers most of the language and is good for learning and scripting, but it can't run packages from PyPI that depend on CPython.</p></details>
+    <details><summary>Is there a password?</summary><p>No. Senja boots straight into the desktop as <code>root</code>. It is meant as a personal live system for coding, not a multi-user server.</p></details>
+    <details><summary>What about licenses?</summary><p>The Senja desktop and build scripts are MIT licensed. Upstream components keep their own licenses: Linux and BusyBox (GPLv2), musl (MIT), TinyCC (LGPL), GNU make (GPLv3), Lua and MicroPython (MIT), fonts (SIL OFL), and QEMU in the portable bundles (GPLv2). GPU firmware in the full ISO comes from linux-firmware and is redistributed under its own licenses, which are included next to the files. The exact upstream sources for this release are in <a href="downloads/upstream/">downloads/upstream/</a>.</p></details>
+  </div>
+</section>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <div>© 2026 Senja Linux · Built from scratch, one component at a time.</div>
+    <div><a href="#download">Download</a> · <a href="https://github.com/ahyo/senja-linux">GitHub</a> · <a href="downloads/senja-linux-0.1-src.tar.gz">Source</a> · <a href="downloads/SHA256SUMS">Checksums</a> · <a href="mailto:ahyo.haryanto@gmail.com">ahyo.haryanto@gmail.com</a></div>
+  </div>
+</footer>
+
+</body>
+</html>
