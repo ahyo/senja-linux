@@ -1,0 +1,13 @@
+name=openssl version=3.5.10
+desc="Toolkit TLS/SSL dan kriptografi (LTS)"
+license=Apache-2.0
+url=https://github.com/openssl/openssl/releases/download/openssl-$version/openssl-$version.tar.gz
+sha256=809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03
+deps="ca-certificates"
+build() {
+    ./Configure linux-x86_64 --prefix=/usr --libdir=lib --openssldir=/etc/ssl \
+        shared no-tests no-docs no-ssl3 no-weak-ssl-ciphers
+    make -j"$JOBS"
+    make DESTDIR="$PKG" install_sw install_ssldirs
+    rm -rf "$PKG"/etc/ssl/certs "$PKG"/etc/ssl/misc "$PKG"/etc/ssl/*.dist "$PKG"/usr/lib/*.a "$PKG"/usr/bin/c_rehash
+}

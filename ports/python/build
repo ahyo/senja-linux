@@ -1,0 +1,48 @@
+name=python version=3.15.2
+desc="Python 3 (CPython) lengkap + pip"
+license=PSF-2.0
+url=https://www.python.org/ftp/python/$version/Python-$version.tar.xz
+sha256=8b5536d280142ecf6cdfe15d12a21ba1c65e300bbf7b28a8d0cdb849575797de
+deps="openssl zlib libffi xz bzip2 sqlite ncurses ca-certificates"
+PYV=${version%.*}
+
+# cross-compile CPython butuh python versi yang sama di host build
+hostbuild() {
+    [ -x "$HOSTTOOLS/bin/python$PYV" ] && return
+    mkdir -p "$S-host"; cp -a "$S/." "$S-host/"
+    cd "$S-host"
+    env -u PKG_CONFIG_SYSROOT_DIR -u PKG_CONFIG_LIBDIR -u CFLAGS -u CXXFLAGS -u LDFLAGS \
+    ./configure --prefix="$HOSTTOOLS" --without-ensurepip CC=gcc CXX=g++ AR=ar RANLIB=ranlib \
+        LD=ld STRIP=strip NM=nm READELF=readelf CFLAGS=-O1 LDFLAGS= >/dev/null
+    env -u CC -u CXX -u AR -u LD -u PKG_CONFIG_SYSROOT_DIR -u PKG_CONFIG_LIBDIR make -j"$JOBS" >/dev/null
+    "$HOSTTOOLS/bin/python$PYV" -c "import zlib, ssl, sqlite3, lzma, ctypes" 2>/dev/null || true
+    make install >/dev/null
+    "$HOSTTOOLS/bin/python$PYV" -c "import zlib, binascii; print('  host python OK')"
+    rm -rf "$S-host"
+}
+
+build() {
+    ./configure $HOSTCONF --with-build-python="$HOSTTOOLS/bin/python$PYV" \
+        --enable-shared --without-ensurepip --with-readline=no --without-static-libpython \
+        ac_cv_file__dev_ptmx=yes ac_cv_file__dev_ptc=no ac_cv_buggy_getaddrinfo=no
+    make -j"$JOBS"
+    make install DESTDIR="$PKG"
+    local L=$PKG/usr/lib/python$PYV
+    rm -rf "$L"/test "$L"/idlelib "$L"/tkinter "$L"/turtledemo "$L"/turtle.py "$L"/ensurepip/_bundled/*.whl.bak \
+        "$PKG"/usr/share/man "$PKG"/usr/bin/idle* "$L"/config-*/*.a
+    find "$L" -name '*.opt-1.pyc' -delete -o -name '*.opt-2.pyc' -delete
+    # pip langsung tersedia (dari wheel bawaan ensurepip)
+    local whl; whl=$(ls "$L"/ensurepip/_bundled/pip-*.whl)
+    (cd "$L/site-packages" && python3 -c 'import zipfile,sys; zipfile.ZipFile(sys.argv[1]).extractall(".")' "$whl")
+    "$HOSTTOOLS/bin/python$PYV" -m compileall -q -j0 "$L/site-packages" >/dev/null || true
+    cat > "$PKG/usr/bin/pip3" <<PIP
+#!/usr/bin/python3
+import sys
+from pip._internal.cli.main import main
+sys.exit(main())
+PIP
+    chmod 755 "$PKG/usr/bin/pip3"
+    ln -s pip3 "$PKG/usr/bin/pip"
+    # pip memasang ke ~/.local otomatis karena /usr read-only
+    # (perintahnya ada di ~/.local/bin, sudah masuk PATH)
+}

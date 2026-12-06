@@ -1,0 +1,12 @@
+name=htop version=3.5.3
+desc="Monitor proses interaktif"
+license=GPL-2.0
+url=https://github.com/htop-dev/htop/releases/download/$version/htop-$version.tar.xz
+sha256=a8b164386494cb85bb255a415a3f5f80afe7a0c4491da5d113b3a0f951087e65
+deps="ncurses"
+build() {
+    ./configure $HOSTCONF --enable-unicode --disable-hwloc --disable-sensors --disable-capabilities
+    make -j"$JOBS"
+    make install DESTDIR="$PKG"
+    rm -rf "$PKG"/usr/share/man "$PKG"/usr/share/applications "$PKG"/usr/share/icons "$PKG"/usr/share/pixmaps
+}

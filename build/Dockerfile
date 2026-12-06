@@ -7,6 +7,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       unzip zip p7zip-full file rsync gawk texinfo binutils-mingw-w64-x86-64 \
       git kmod squashfs-tools \
       libgmp-dev libmpfr-dev libmpc-dev openssl pkgconf autoconf automake libtool \
-      cmake ninja-build meson gettext autopoint xxd zlib1g-dev libffi-dev libssl-dev \
+      cmake ninja-build meson gettext autopoint xxd zlib1g-dev libffi-dev libssl-dev qemu-utils e2fsprogs \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /src

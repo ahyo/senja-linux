@@ -105,9 +105,14 @@ static Glyph *glyph_get(int font, int size, u32 cp)
                     gi = stbtt_FindGlyphIndex(&f->info, cp);
                 }
             }
-            if (!gi && cp != '?' && cp > 32) {
-                Glyph *q = glyph_get(font, size, 0xFFFD);
-                if (q && q->adv > 0) return q;
+            /* tidak ada di font mana pun: pakai U+FFFD, lalu '?'. Jangan mencari
+             * U+FFFD untuk U+FFFD sendiri (rekursi tanpa akhir bila font tidak
+             * punya U+FFFD, mis. JetBrains Mono -> stack overflow). */
+            if (!gi && cp > 32 && cp != '?') {
+                if (cp != 0xFFFD) {
+                    Glyph *q = glyph_get(font, size, 0xFFFD);
+                    if (q && q->adv > 0) return q;
+                }
                 return glyph_get(font, size, '?');
             }
             g->used = 1; g->font = font; g->size = size; g->cp = cp; g->bmp = NULL;

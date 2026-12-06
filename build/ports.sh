@@ -114,7 +114,7 @@ build_one() {
     for d in $(recipe_var "$n" makedeps) $(recipe_var "$n" deps); do build_one "$d"; done
 
     (   set -euo pipefail
-        name= version= release=1 desc= license= url= sha256= srcfile= deps= makedeps= nostrip=
+        name= version= release=1 desc= license= url= sha256= srcfile= deps= makedeps= nostrip= nosysroot=
         . "$PORTS/$n/build"
         local spk="$REPO/$name-$version-$release.spk"
         local stamp="$W/.stamps/port-$name-$version-$release"
@@ -160,7 +160,7 @@ build_one() {
             done
         fi
         # header + library ikut ke sysroot agar paket berikutnya bisa memakainya
-        cp -a "$PKG/." "$TCSYS/"
+        [ -n "$nosysroot" ] || cp -a "$PKG/." "$TCSYS/"
 
         local isz; isz=$(du -sb "$PKG" | cut -f1)
         mkdir -p "$PKG/.spk"
@@ -189,12 +189,11 @@ stage_index() {
     for f in "$REPO"/*.spk; do
         [ -e "$f" ] || continue
         unsquashfs -q -n -d "$tmp/x" "$f" .spk/info >/dev/null
-        # shellcheck disable=SC1091
-        ( . "$tmp/x/.spk/info"
-          printf 'P:%s\nV:%s\nT:%s\nL:%s\nD:%s\nI:%s\nS:%s\nH:%s\nF:%s\n\n' \
-            "$name" "$version" "$desc" "$license" "$deps" "$size" \
-            "$(stat -c %s "$f")" "$(sha256sum "$f" | cut -d' ' -f1)" "$(basename "$f")"
-        ) >> "$REPO/INDEX.new"
+        local i=$tmp/x/.spk/info
+        g() { sed -n "s/^$1=//p" "$i"; }
+        printf 'P:%s\nV:%s\nT:%s\nL:%s\nD:%s\nI:%s\nS:%s\nH:%s\nF:%s\n\n' \
+            "$(g name)" "$(g version)" "$(g desc)" "$(g license)" "$(g deps)" "$(g size)" \
+            "$(stat -c %s "$f")" "$(sha256sum "$f" | cut -d' ' -f1)" "$(basename "$f")" >> "$REPO/INDEX.new"
         rm -rf "$tmp/x"
     done
     rm -rf "$tmp"

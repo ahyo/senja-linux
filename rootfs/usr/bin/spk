@@ -1,0 +1,392 @@
+#!/bin/sh
+# spk - pengelola paket Senja Linux
+#
+# Paket (.spk) adalah image squashfs. Memasang = mount read-only di
+# /run/spk/NAMA lalu membuat symlink ke /usr, /etc, ... (tidak diekstrak,
+# jadi hemat RAM). Direktori yang belum ada di sistem cukup satu symlink.
+# INDEX repo ditandatangani ed25519; setiap paket diperiksa SHA-256-nya.
+#
+# Paket disimpan di partisi SENJA_DATA (bila ada) sehingga tetap terpasang
+# setelah reboot; tanpa partisi itu paket hanya bertahan sampai mati.
+
+VERSION=0.1
+REPO=$(cat /etc/spk/repo 2>/dev/null || echo https://senja-linux.online/packages/x86_64)
+PUBKEY=$(cat /etc/spk/senja.pub 2>/dev/null)
+MNT=/run/spk
+
+if mountpoint -q /mnt/data 2>/dev/null; then STORE=/mnt/data/spk; else STORE=/var/lib/spk; fi
+DB=$STORE/db
+PKGS=$STORE/pkgs
+INDEX=$STORE/INDEX
+
+B=$(printf '\033[1m'); D=$(printf '\033[2m'); G=$(printf '\033[32m')
+Y=$(printf '\033[33m'); R=$(printf '\033[31m'); N=$(printf '\033[0m')
+[ -t 1 ] || { B= D= G= Y= R= N=; }
+
+die()  { echo "${R}spk:${N} $*" >&2; exit 1; }
+msg()  { echo "${B}::${N} $*"; }
+warn() { echo "${Y}spk:${N} $*" >&2; }
+
+# unduh URL BERKAS. Sertifikat TLS tidak diverifikasi wget BusyBox; keamanan
+# datang dari tanda tangan ed25519 INDEX + SHA-256 setiap paket.
+dl() {
+    local e; e=$(wget -q -O "$2" "$1" 2>&1); local rc=$?
+    [ $rc = 0 ] || echo "$e" | grep -v 'certificate validation' >&2
+    return $rc
+}
+
+need_root() { [ "$(id -u)" = 0 ] || die "perlu root"; }
+
+usage() {
+    cat <<EOF
+spk $VERSION - pengelola paket Senja Linux
+
+  spk update               ambil daftar paket terbaru dari repo
+  spk search [kata]        cari paket
+  spk info NAMA            keterangan paket
+  spk install NAMA...      pasang paket (beserta dependensinya)
+  spk remove NAMA...       hapus paket
+  spk upgrade              perbarui semua paket terpasang
+  spk list                 paket yang terpasang
+  spk files NAMA           berkas milik paket
+  spk clean                hapus unduhan paket yang tidak terpakai
+
+Repo: $REPO
+Penyimpanan: $STORE$( [ "$STORE" = /var/lib/spk ] && echo " (RAM - hilang saat reboot; buat partisi SENJA_DATA agar permanen)")
+EOF
+}
+
+# ---- INDEX -------------------------------------------------------------------
+# idx NAMA FIELD  -> nilai field (P V T L D I S H F) paket NAMA
+idx() {
+    awk -v p="$1" -v f="$2" '
+        /^P:/ { cur = substr($0, 3) }
+        cur == p && substr($0, 1, 2) == f ":" { print substr($0, 3); exit }' "$INDEX"
+}
+in_index() { grep -qx "P:$1" "$INDEX"; }
+
+cmd_update() {
+    need_root
+    mkdir -p "$STORE"
+    msg "mengambil daftar paket dari $REPO"
+    rm -f "$INDEX.new" "$INDEX.sig.new"
+    dl "$REPO/INDEX" "$INDEX.new" && dl "$REPO/INDEX.sig" "$INDEX.sig.new" ||
+        { rm -f "$INDEX.new" "$INDEX.sig.new"; die "gagal mengunduh (cek koneksi internet)"; }
+    spk-verify "$PUBKEY" "$INDEX.new" "$INDEX.sig.new" ||
+        { rm -f "$INDEX.new" "$INDEX.sig.new"; die "tanda tangan INDEX tidak valid - dibatalkan"; }
+    mv "$INDEX.new" "$INDEX"; mv "$INDEX.sig.new" "$INDEX.sig"
+    echo "   $(grep -c '^P:' "$INDEX") paket tersedia (tanda tangan valid)"
+}
+
+ensure_index() {
+    [ -s "$INDEX" ] || cmd_update
+    # periksa ulang tanda tangan salinan lokal
+    spk-verify "$PUBKEY" "$INDEX" "$INDEX.sig" 2>/dev/null || { rm -f "$INDEX"; cmd_update; }
+}
+
+installed() { [ -f "$DB/$1/info" ]; }
+inst_ver()  { sed -n 's/^version=//p' "$DB/$1/info" 2>/dev/null; }
+
+cmd_search() {
+    ensure_index
+    awk -v q="$1" -v db="$DB" -v g="$G" -v d="$D" -v n="$N" -v b="$B" '
+        /^P:/ { p = substr($0, 3) } /^V:/ { v = substr($0, 3) } /^T:/ { t = substr($0, 3) }
+        /^I:/ { s = substr($0, 3) }
+        /^$/ && p != "" {
+            if (q == "" || index(tolower(p " " t), tolower(q))) {
+                mark = (system("test -f " db "/" p "/info") == 0) ? g " [terpasang]" n : ""
+                printf "%s%-16s%s %s%-14s%s %s%s\n", b, p, n, d, v, n, t, mark
+            }
+            p = ""
+        }' "$INDEX"
+}
+
+human() { awk -v s="$1" 'BEGIN { u = "B"; split("KB MB GB", U, " "); i = 0
+    while (s >= 1024 && i < 3) { s /= 1024; i++; u = U[i] } printf (i ? "%.1f %s" : "%d %s"), s, u }'; }
+
+cmd_info() {
+    [ -n "$1" ] || die "pakai: spk info NAMA"
+    ensure_index
+    if in_index "$1"; then
+        echo "${B}$1${N} $(idx "$1" V)"
+        echo "  $(idx "$1" T)"
+        echo "  lisensi : $(idx "$1" L)"
+        echo "  butuh   : $(idx "$1" D)"
+        echo "  unduhan : $(human "$(idx "$1" S)"), terpasang $(human "$(idx "$1" I)")"
+    elif installed "$1"; then
+        cat "$DB/$1/info"
+    else die "paket tidak ditemukan: $1"; fi
+    installed "$1" && echo "  ${G}terpasang${N} versi $(inst_ver "$1")"
+    return 0
+}
+
+cmd_list() {
+    [ -d "$DB" ] || { echo "(belum ada paket)"; return; }
+    for d in "$DB"/*/info; do
+        [ -f "$d" ] || continue
+        n=${d%/info}; n=${n##*/}
+        w=; grep -qx "$n" "$STORE/world" 2>/dev/null || w=" ${D}(dependensi)${N}"
+        printf "%-16s %s%s\n" "$n" "$(inst_ver "$n")" "$w"
+    done
+}
+
+cmd_files() {
+    installed "$1" || die "tidak terpasang: $1"
+    sed 's/^/  /' "$MNT/$1/.spk/files" 2>/dev/null
+}
+
+# ---- link / unlink -----------------------------------------------------------
+# link_dir PAKET SUBPATH: tautkan isi $MNT/PAKET/SUBPATH ke /SUBPATH
+link_dir() {
+    local p=$1 rel=$2 src e t cur owner
+    src=$MNT/$p$rel
+    for e in "$src"/* "$src"/.[!.]* "$src"/..?*; do
+        [ -e "$e" ] || [ -L "$e" ] || continue
+        e=${e##*/}
+        [ -z "$rel" ] && [ "$e" = .spk ] && continue
+        t=$rel/$e
+        if [ -L "$t" ]; then
+            cur=$(readlink "$t")
+            case "$cur" in
+            "$MNT/$p/"*) continue ;;                      # sudah milik paket ini
+            "$MNT/"*)
+                # direktori milik paket lain yang "dilipat" jadi satu symlink: buka
+                if [ -d "$src/$e" ] && [ ! -L "$src/$e" ] && [ -d "$t" ]; then
+                    unfold "$t" && link_dir "$p" "$t"
+                    continue
+                fi ;;
+            esac
+            CONFLICT=$((CONFLICT + 1)); echo "$t" >> "$DB/$p/conflicts"
+        elif [ -d "$t" ]; then
+            if [ -d "$src/$e" ] && [ ! -L "$src/$e" ]; then link_dir "$p" "$t"
+            else CONFLICT=$((CONFLICT + 1)); echo "$t" >> "$DB/$p/conflicts"; fi
+        elif [ -e "$t" ]; then
+            CONFLICT=$((CONFLICT + 1)); echo "$t" >> "$DB/$p/conflicts"
+        else
+            ln -s "$src/$e" "$t" && echo "$t" >> "$DB/$p/links"
+        fi
+    done
+}
+
+# unfold /PATH: symlink direktori milik paket lain -> direktori nyata berisi symlink
+unfold() {
+    local t=$1 cur owner e
+    cur=$(readlink "$t"); owner=${cur#"$MNT/"}; owner=${owner%%/*}
+    rm "$t" && mkdir "$t" || return 1
+    for e in "$cur"/* "$cur"/.[!.]* "$cur"/..?*; do
+        [ -e "$e" ] || [ -L "$e" ] || continue
+        ln -s "$e" "$t/${e##*/}"
+        echo "$t/${e##*/}" >> "$DB/$owner/links"
+    done
+    grep -vx "$t" "$DB/$owner/links" > "$DB/$owner/links.tmp"; mv "$DB/$owner/links.tmp" "$DB/$owner/links"
+    echo "$t" >> "$DB/$owner/dirs"
+}
+
+unlink_pkg() {
+    local p=$1 l cur
+    [ -f "$DB/$p/links" ] && while read -r l; do
+        cur=$(readlink "$l" 2>/dev/null) || continue
+        case "$cur" in "$MNT/$p/"*) rm -f "$l" ;; esac
+    done < "$DB/$p/links"
+    # direktori hasil unfold: hapus bila sudah kosong (yang paling dalam dulu)
+    [ -f "$DB/$p/dirs" ] && awk '{ print length, $0 }' "$DB/$p/dirs" | sort -rn | cut -d' ' -f2- |
+        while read -r l; do rmdir "$l" 2>/dev/null; done
+    rm -f "$DB/$p/links" "$DB/$p/dirs" "$DB/$p/conflicts"
+}
+
+# activate NAMA: mount + link (dipakai saat install dan saat boot)
+activate() {
+    local p=$1 f
+    f=$PKGS/$(sed -n 's/^file=//p' "$DB/$p/info")
+    [ -f "$f" ] || { warn "berkas paket hilang: $f"; return 1; }
+    mkdir -p "$MNT/$p"
+    mountpoint -q "$MNT/$p" || mount -t squashfs -o ro,loop "$f" "$MNT/$p" || { warn "gagal mount $p"; return 1; }
+    rm -f "$DB/$p/links" "$DB/$p/dirs" "$DB/$p/conflicts"
+    CONFLICT=0
+    link_dir "$p" ""
+    [ "$CONFLICT" = 0 ] || [ -n "$QUIET" ] ||
+        warn "$p: $CONFLICT berkas dilewati karena sudah ada di sistem (lihat $DB/$p/conflicts)"
+    return 0
+}
+
+deactivate() {
+    unlink_pkg "$1"
+    mountpoint -q "$MNT/$1" && umount "$MNT/$1"
+    rmdir "$MNT/$1" 2>/dev/null
+    return 0
+}
+
+# ---- install -----------------------------------------------------------------
+ORDER=
+resolve() { # urutan pasang: dependensi dulu
+    local p=$1 d
+    case " $ORDER " in *" $p "*) return ;; esac
+    case " $VISIT " in *" $p "*) return ;; esac
+    VISIT="$VISIT $p"
+    in_index "$p" || die "paket tidak ada di repo: $p"
+    for d in $(idx "$p" D); do resolve "$d"; done
+    ORDER="$ORDER $p"
+}
+
+fetch_pkg() { # fetch_pkg NAMA -> unduh & periksa, cetak path
+    local p=$1 f h sz
+    f=$(idx "$p" F); h=$(idx "$p" H); sz=$(idx "$p" S)
+    mkdir -p "$PKGS"
+    if [ -f "$PKGS/$f" ] && [ "$(sha256sum "$PKGS/$f" | cut -d' ' -f1)" = "$h" ]; then return 0; fi
+    echo "   ${D}unduh $f ($(human "$sz"))${N}" >&2
+    rm -f "$PKGS/$f.part"
+    dl "$REPO/$f" "$PKGS/$f.part" || { rm -f "$PKGS/$f.part"; die "gagal mengunduh $f"; }
+    [ "$(sha256sum "$PKGS/$f.part" | cut -d' ' -f1)" = "$h" ] ||
+        { rm -f "$PKGS/$f.part"; die "checksum $f tidak cocok - dibatalkan"; }
+    mv "$PKGS/$f.part" "$PKGS/$f"
+}
+
+install_one() { # install_one NAMA  (versi dari INDEX)
+    local p=$1 f
+    f=$(idx "$p" F)
+    fetch_pkg "$p"
+    mkdir -p "$DB/$p"
+    printf 'name=%s\nversion=%s\nfile=%s\ndeps=%s\n' "$p" "$(idx "$p" V)" "$f" "$(idx "$p" D)" > "$DB/$p/info"
+    activate "$p" || { rm -rf "$DB/${p:?}"; die "gagal memasang $p"; }
+}
+
+cmd_install() {
+    need_root
+    [ $# -gt 0 ] || die "pakai: spk install NAMA..."
+    ensure_index
+    local p todo= sz=0
+    ORDER= VISIT=
+    for p in "$@"; do resolve "$p"; done
+    for p in $ORDER; do
+        installed "$p" && continue
+        todo="$todo $p"; sz=$((sz + $(idx "$p" S)))
+    done
+    if [ -z "$todo" ]; then echo "sudah terpasang semua"; else
+        msg "akan dipasang:$todo  (unduhan $(human $sz))"
+        for p in $todo; do
+            install_one "$p"
+            echo "   ${G}✓${N} $p $(idx "$p" V)"
+        done
+    fi
+    for p in "$@"; do grep -qx "$p" "$STORE/world" 2>/dev/null || echo "$p" >> "$STORE/world"; done
+    hash -r 2>/dev/null
+    return 0
+}
+
+rdeps() { # paket terpasang yang bergantung pada $1
+    local d n
+    for d in "$DB"/*/info; do
+        [ -f "$d" ] || continue
+        n=${d%/info}; n=${n##*/}
+        case " $(sed -n 's/^deps=//p' "$d") " in *" $1 "*) echo "$n" ;; esac
+    done
+}
+
+remove_one() {
+    local p=$1 f
+    f=$(sed -n 's/^file=//p' "$DB/$p/info")
+    deactivate "$p"
+    rm -f "$PKGS/$f"
+    rm -rf "$DB/${p:?}"
+    grep -vx "$p" "$STORE/world" > "$STORE/world.tmp" 2>/dev/null; mv "$STORE/world.tmp" "$STORE/world"
+}
+
+cmd_remove() {
+    need_root
+    [ $# -gt 0 ] || die "pakai: spk remove NAMA..."
+    local p r
+    for p in "$@"; do
+        installed "$p" || die "tidak terpasang: $p"
+        r=$(rdeps "$p" | grep -vxF "$(printf '%s\n' "$@")" | tr '\n' ' ')
+        [ -z "$r" ] || [ -n "$FORCE" ] || die "$p masih dibutuhkan oleh: $r(pakai -f untuk memaksa)"
+    done
+    for p in "$@"; do remove_one "$p"; echo "   ${G}✓${N} $p dihapus"; done
+    # dependensi yang tidak lagi dibutuhkan siapa pun
+    local again=1
+    while [ $again = 1 ]; do
+        again=0
+        for d in "$DB"/*/info; do
+            [ -f "$d" ] || continue
+            p=${d%/info}; p=${p##*/}
+            grep -qx "$p" "$STORE/world" 2>/dev/null && continue
+            [ -z "$(rdeps "$p")" ] || continue
+            remove_one "$p"; echo "   ${G}✓${N} $p dihapus (tidak dibutuhkan lagi)"; again=1
+        done
+    done
+    hash -r 2>/dev/null
+}
+
+cmd_upgrade() {
+    need_root
+    cmd_update
+    local p n=0 newdeps
+    for d in "$DB"/*/info; do
+        [ -f "$d" ] || continue
+        p=${d%/info}; p=${p##*/}
+        in_index "$p" || continue
+        [ "$(idx "$p" V)" = "$(inst_ver "$p")" ] && continue
+        msg "$p $(inst_ver "$p") -> $(idx "$p" V)"
+        fetch_pkg "$p"
+        old=$(sed -n 's/^file=//p' "$DB/$p/info")
+        deactivate "$p"
+        [ "$old" = "$(idx "$p" F)" ] || rm -f "$PKGS/$old"
+        install_one "$p"
+        n=$((n + 1))
+    done
+    # dependensi baru dari versi yang diperbarui
+    ORDER= VISIT=
+    for d in "$DB"/*/info; do p=${d%/info}; p=${p##*/}; in_index "$p" && resolve "$p"; done
+    newdeps=; for p in $ORDER; do installed "$p" || newdeps="$newdeps $p"; done
+    for p in $newdeps; do install_one "$p"; echo "   ${G}✓${N} $p (dependensi baru)"; done
+    [ $n = 0 ] && [ -z "$newdeps" ] && echo "   semua paket sudah versi terbaru"
+    return 0
+}
+
+# dipanggil rcS: pasang kembali paket yang tersimpan
+cmd_boot() {
+    [ -d "$DB" ] || return 0
+    QUIET=1
+    for d in "$DB"/*/info; do
+        [ -f "$d" ] || continue
+        p=${d%/info}; activate "${p##*/}"
+    done
+    return 0
+}
+
+cmd_clean() {
+    need_root
+    local f keep
+    keep=$(cat "$DB"/*/info 2>/dev/null | sed -n 's/^file=//p')
+    for f in "$PKGS"/*; do
+        [ -e "$f" ] || continue
+        echo "$keep" | grep -qxF "${f##*/}" || { rm -f "$f"; echo "   dihapus ${f##*/}"; }
+    done
+}
+
+FORCE= QUIET=
+while [ "${1#-}" != "$1" ]; do
+    case "$1" in -f|--force) FORCE=1 ;; -q|--quiet) QUIET=1 ;; -h|--help) usage; exit 0 ;; *) die "opsi tidak dikenal: $1" ;; esac
+    shift
+done
+c=${1:-}; [ $# -gt 0 ] && shift
+mkdir -p "$DB" "$MNT" 2>/dev/null
+
+# satu proses spk pada satu waktu
+case "$c" in install|add|remove|rm|del|upgrade|update|boot|clean)
+    exec 9>"$MNT/.lock"; flock -n 9 || die "spk lain sedang berjalan" ;;
+esac
+
+case "$c" in
+    update)          cmd_update ;;
+    search|s)        cmd_search "$1" ;;
+    info)            cmd_info "$1" ;;
+    install|add|i)   cmd_install "$@" ;;
+    remove|rm|del)   cmd_remove "$@" ;;
+    upgrade)         cmd_upgrade ;;
+    list|ls)         cmd_list ;;
+    files)           cmd_files "$1" ;;
+    boot)            cmd_boot ;;
+    clean)           cmd_clean ;;
+    ""|help)         usage ;;
+    *)               die "perintah tidak dikenal: $c (lihat: spk help)" ;;
+esac

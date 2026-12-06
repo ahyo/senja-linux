@@ -10,6 +10,16 @@ ISO=$OUT/senja-$V-x86_64-mini.iso      # tanpa paket driver: untuk VM & paket po
 cp "$FULL" "$R/senja-linux-$V-x86_64.iso"
 cp "$ISO" "$R/senja-linux-$V-x86_64-mini.iso"
 
+# ---------------- disk data persisten untuk paket portable (ext4 berlabel SENJA_DATA,
+# qcow2 jarang: tumbuh sesuai isi, maksimum 16 GB). File, proyek & paket spk tersimpan di sini.
+DATAIMG=$W/senja-data.qcow2
+rm -f "$W/data.raw" "$DATAIMG"
+truncate -s 16G "$W/data.raw"
+mkfs.ext4 -q -L SENJA_DATA -m 0 -E root_owner=0:0 "$W/data.raw"
+qemu-img convert -c -O qcow2 "$W/data.raw" "$DATAIMG"
+rm -f "$W/data.raw"
+echo "data disk: $(du -h "$DATAIMG" | cut -f1)"
+
 # ---------------- Windows: QEMU portable + ISO + launcher
 qexe=$W/dl/$(basename "$QEMU_WIN_URL")
 [ -s "$qexe" ] || curl -fsSL -o "$qexe" "$QEMU_WIN_URL"
@@ -36,6 +46,7 @@ done
 cp -r "$q/share/keymaps" "$P/qemu/share/" 2>/dev/null || true
 cp "$q/COPYING" "$P/qemu/COPYING.txt" 2>/dev/null || true
 cp "$ISO" "$P/senja-linux.iso"
+cp "$DATAIMG" "$P/senja-data.qcow2"
 cp "$SRC/package/windows/Start-Senja.bat" "$SRC/package/windows/README.txt" "$P/"
 sed -i 's/$/\r/' "$P/Start-Senja.bat" "$P/README.txt"
 (cd "$W/pkg-win" && rm -f "$R/senja-linux-$V-windows-x64.zip" && zip -qr9 "$R/senja-linux-$V-windows-x64.zip" "senja-linux-$V")
@@ -44,17 +55,19 @@ echo "windows: $(du -sh "$P" | cut -f1) uncompressed, $(ls "$P/qemu" | wc -l) fi
 # ---------------- Linux / macOS
 L=$W/pkg-linux/senja-linux-$V; rm -rf "$W/pkg-linux"; mkdir -p "$L"
 cp "$ISO" "$L/senja-linux.iso"
+cp "$DATAIMG" "$L/senja-data.qcow2"
 cp "$SRC/package/linux/start-senja.sh" "$SRC/package/linux/README.txt" "$L/"
 tar -C "$W/pkg-linux" -czf "$R/senja-linux-$V-portable-linux.tar.gz" "senja-linux-$V"
 
-# ---------------- source (kode Senja + tarball upstream yang dipakai)
-tar -C "$SRC" --exclude='./out' --exclude='./desktop/build' --exclude='./website' --exclude='./.git' \
+# ---------------- source (kode Senja; kunci privat repo .keys/ TIDAK boleh ikut + tarball upstream yang dipakai)
+tar -C "$SRC" --exclude='./out' --exclude='./desktop/build' --exclude='./website' --exclude='./.git' --exclude='./.keys' --exclude='./.gitignore' \
     --transform "s,^\.,senja-linux-$V-src," -czf "$R/senja-linux-$V-src.tar.gz" .
 mkdir -p "$R/upstream"
 for f in "$LINUX_URL" "$MUSL_URL" "$BUSYBOX_URL" "$SYSLINUX_URL" "$MAKE_URL" "$LUA_URL" "$MICROPY_URL"; do
     cp "$W/dl/$(basename "$f")" "$R/upstream/"
 done
 cp "$W/dl/tcc-$TCC_COMMIT.tar.gz" "$R/upstream/"
+cp "$W/dl/tweetnacl.c" "$W/dl/tweetnacl.h" "$R/upstream/"
 
 (cd "$R" && sha256sum *.iso *.zip *.tar.gz > SHA256SUMS && cd upstream && sha256sum * > SHA256SUMS)
 ls -la "$R" "$R/upstream"

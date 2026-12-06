@@ -1,0 +1,14 @@
+name=curl version=8.23.0
+desc="Alat & library transfer URL (HTTP, HTTPS, FTP, ...)"
+license=curl
+url=https://curl.se/download/curl-$version.tar.xz
+sha256=8dadd7d2536a314f982ad05a651b713f426bf7d02cc2c76cffb9796f2218e6c5
+deps="openssl zlib ca-certificates"
+build() {
+    ./configure $HOSTCONF --disable-static --with-openssl --with-zlib \
+        --with-ca-bundle=/etc/ssl/certs/ca-certificates.crt --without-ca-path \
+        --without-libpsl --without-brotli --without-zstd --without-nghttp2 --without-libidn2 \
+        --disable-ldap --disable-manual --enable-ipv6
+    make -j"$JOBS"
+    make install DESTDIR="$PKG"
+}

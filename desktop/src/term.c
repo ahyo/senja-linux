@@ -183,7 +183,7 @@ static void set_alt(Term *t, int on, int save)
     if (on && save) { t->scx = t->cx; t->scy = t->cy; t->spen = t->pen; }
     t->alt = on;
     if (on) for (int y = 0; y < t->rows; y++) clear_cells(t, y, 0, t->cols);
-    if (!on && save) { t->cx = t->scx; t->cy = t->scy; t->pen = t->spen; }
+    if (!on && save) { t->cx = CLAMP(t->scx, 0, t->cols - 1); t->cy = CLAMP(t->scy, 0, t->rows - 1); t->pen = t->spen; }
     t->view = 0;
     t->sel_on = 0;
 }
@@ -275,7 +275,7 @@ static void csi(Term *t, char f)
         t->cx = 0; t->cy = t->origin ? t->top : 0;
         break;
     case 's': t->scx = t->cx; t->scy = t->cy; break;
-    case 'u': t->cx = t->scx; t->cy = t->scy; break;
+    case 'u': t->cx = CLAMP(t->scx, 0, t->cols - 1); t->cy = CLAMP(t->scy, 0, t->rows - 1); break;
     case 'n':
         if (P(t, 0, 0) == 6) { char b[32]; snprintf(b, sizeof b, "\033[%d;%dR", t->cy + 1, t->cx + 1); tty_puts(t, b); }
         else if (P(t, 0, 0) == 5) tty_puts(t, "\033[0n");
@@ -295,7 +295,7 @@ static void csi(Term *t, char f)
                 else if (m == 25) t->cursor_vis = on;
                 else if (m == 47 || m == 1047) set_alt(t, on, 0);
                 else if (m == 1049) set_alt(t, on, 1);
-                else if (m == 1048) { if (on) { t->scx = t->cx; t->scy = t->cy; } else { t->cx = t->scx; t->cy = t->scy; } }
+                else if (m == 1048) { if (on) { t->scx = t->cx; t->scy = t->cy; } else { t->cx = CLAMP(t->scx, 0, t->cols - 1); t->cy = CLAMP(t->scy, 0, t->rows - 1); } }
                 else if (m == 2004) t->bracket = on;
             } else if (m == 4) t->insert = on;
         }
@@ -310,7 +310,7 @@ static void esc(Term *t, char c)
     switch (c) {
     case 'c': reset(t); break;
     case '7': t->scx = t->cx; t->scy = t->cy; t->spen = t->pen; break;
-    case '8': t->cx = t->scx; t->cy = t->scy; t->pen = t->spen; break;
+    case '8': t->cx = CLAMP(t->scx, 0, t->cols - 1); t->cy = CLAMP(t->scy, 0, t->rows - 1); t->pen = t->spen; break;
     case 'D': linefeed(t); break;
     case 'E': t->cx = 0; linefeed(t); break;
     case 'M': if (t->cy == t->top) scroll_down(t, t->top, t->bot, 1); else if (t->cy > 0) t->cy--; break;

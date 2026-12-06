@@ -234,16 +234,16 @@ footer .wrap{display:flex;gap:24px;justify-content:space-between;flex-wrap:wrap}
     </div>
     <div class="dl">
       <div class="card feat">
-        <h3><svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 5.5 10 4.5v7H3zm8-1.1L21 3v8.5H11zM3 12.5h7v7L3 18.5zm8 0h10V21l-10-1.4z"/></svg>Windows <span class="size">· 57 MB</span></h3>
+        <h3><svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 5.5 10 4.5v7H3zm8-1.1L21 3v8.5H11zM3 12.5h7v7L3 18.5zm8 0h10V21l-10-1.4z"/></svg>Windows <span class="size">· 58 MB</span></h3>
         <ol>
           <li>Download and extract the ZIP.</li>
           <li>Double-click <code>Start-Senja.bat</code>.</li>
-          <li>Senja boots in a window. QEMU is already included.</li>
+          <li>Senja boots in a window. QEMU is already included, and your files and packages are kept on the included disk.</li>
         </ol>
         <a class="btn btn-primary" href="downloads/senja-linux-0.1-windows-x64.zip">Download for Windows</a>
       </div>
       <div class="card">
-        <h3><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>Linux &amp; macOS <span class="size">· 13 MB</span></h3>
+        <h3><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>Linux &amp; macOS <span class="size">· 14 MB</span></h3>
         <ol>
           <li>Download and extract the tarball.</li>
           <li>Run <code>./start-senja.sh</code>.</li>
@@ -266,11 +266,11 @@ footer .wrap{display:flex;gap:24px;justify-content:space-between;flex-wrap:wrap}
       Source code: <a href="https://github.com/ahyo/senja-linux">github.com/ahyo/senja-linux</a> or <a href="downloads/senja-linux-0.1-src.tar.gz">senja-linux-0.1-src.tar.gz</a> (build scripts, configs, desktop) ·
       unmodified upstream sources: <a href="downloads/upstream/">downloads/upstream/</a> ·
       <a href="downloads/SHA256SUMS">SHA256SUMS</a>
-      <pre>0fc475aade178190f08e5b530341b735145ac19ca05920087a380c44ed185543  senja-linux-0.1-x86_64-mini.iso
-ed508d2ecaaed4dd27f4e238e4d5643bc0fd7d508e65f03f319eb83d5e6f4e6f  senja-linux-0.1-x86_64.iso
-186484bba53e92f624868db18ffc578e0a0f0fbc8ba38bfab44325c9ce5539d8  senja-linux-0.1-windows-x64.zip
-3d30892a7d3b2963aa6f9f8f4771425ad07be646eb4d44fa70d39e193edf0d1c  senja-linux-0.1-portable-linux.tar.gz
-e8c74698209efcf789ced17530ad03bb5e05d45ad46e92296beb47069bbe5e79  senja-linux-0.1-src.tar.gz</pre>
+      <pre>372753907fa13a623717d728d2b6ff67a4b47e016175bb1c4c00b77f01b81b94  senja-linux-0.1-x86_64-mini.iso
+4b94b50012eb7c17013713ce9b6cf0e0b84c5ed7fcdc2d14df547ee238928600  senja-linux-0.1-x86_64.iso
+e2e01290b79042b33ce24c0ed87fd57f8165bc346e4757a09525b2dfe46c25fc  senja-linux-0.1-windows-x64.zip
+e23b8c88222a4717245f96d3b36dfe7522cf40cde71db83ee02df6d484484a51  senja-linux-0.1-portable-linux.tar.gz
+54fed350e41baa0a88e895f1c19cdc9c551cb315e24a59d3de31c5f5c2a845c6  senja-linux-0.1-src.tar.gz</pre>
     </div>
   </div>
 </section>
@@ -341,13 +341,14 @@ e8c74698209efcf789ced17530ad03bb5e05d45ad46e92296beb47069bbe5e79  senja-linux-0.
       <table>
         <thead><tr><th>Component</th><th>What Senja uses</th></tr></thead>
         <tbody>
-          <tr><td>Kernel</td><td>Linux 6.18 LTS with a custom minimal config. No modules, and the root filesystem is embedded as an initramfs. One file boots via BIOS (ISOLINUX) or UEFI (EFI stub).</td></tr>
+          <tr><td>Kernel</td><td>Linux 6.18 LTS with a custom minimal config. The root filesystem is embedded as an initramfs, and only real-GPU drivers are loadable modules (in the driver pack). One file boots via BIOS (ISOLINUX) or UEFI (EFI stub).</td></tr>
           <tr><td>C library</td><td>musl 1.2.6</td></tr>
           <tr><td>Userland</td><td>BusyBox 1.37, statically linked (shell, coreutils, networking, <code>vi</code>, …)</td></tr>
           <tr><td>Desktop</td><td>Senja Desktop: window manager, compositor, terminal, editor, file manager, activity monitor and settings in one ~300&nbsp;KB static binary. It uses the Linux framebuffer and evdev directly.</td></tr>
           <tr><td>Dev tools</td><td>TinyCC (C compiler), GNU make 4.4, Lua 5.4, MicroPython 1.29</td></tr>
           <tr><td>Fonts</td><td>Inter and JetBrains Mono (SIL OFL), subset to keep them small</td></tr>
           <tr><td>Graphics</td><td>DRM/KMS with page flipping on vsync. Native drivers for Intel (i915, xe), AMD (amdgpu, radeon) and NVIDIA up to GTX 10-series (nouveau) are loaded automatically by PCI ID from a compressed driver pack that holds only the firmware those drivers need. VM drivers (bochs, virtio-gpu, VMware) are built in, and the firmware framebuffer is the fallback.</td></tr>
+          <tr><td>Packages</td><td><code>spk</code>: signed (ed25519) repository of squashfs packages, cross-compiled from upstream sources with GCC 15 for musl. Packages are mounted read-only and linked into the system.</td></tr>
           <tr><td>Hardware info</td><td>Run <code>senja-hw</code> to see the detected hardware and the driver each device uses.</td></tr>
           <tr><td>Networking</td><td>Wired Ethernet (Intel, Realtek, virtio) and USB tethering from a phone, set up by DHCP at boot</td></tr>
         </tbody>
@@ -380,12 +381,14 @@ e8c74698209efcf789ced17530ad03bb5e05d45ad46e92296beb47069bbe5e79  senja-linux-0.
     <div class="head"><h2>FAQ</h2></div>
     <details><summary>Is Senja based on TinyCore, Alpine or Debian?</summary><p>No. Senja doesn't reuse another distribution's packages, scripts or repositories. The kernel, libc, BusyBox and tools are compiled from their original upstream releases, and the desktop, init scripts and build system were written for Senja.</p></details>
     <details><summary>What language is the interface in?</summary><p>In version 0.1 the desktop's menus and labels are in Indonesian, because the project started there. Keyboard shortcuts and the code tools work the same in any language. An English interface is planned for the next release.</p></details>
-    <details><summary>Can I install other apps, like a browser or LibreOffice?</summary><p>Not yet. 0.1 has no package manager, and the desktop does not run X11 or Wayland apps, so large GUI apps like LibreOffice or Firefox won't start. Command-line programs written in C can be compiled right on the system with <code>cc</code> and <code>make</code>. A package manager and an optional X11 compatibility layer are on the roadmap.</p></details>
-    <details><summary>Will my files be saved?</summary><p>By default Senja is a live system, so changes are gone after you shut it down. To keep your home folder, create a partition (ext4, FAT or exFAT) labelled <code>SENJA_DATA</code>, for example on the same USB stick. Senja mounts it as <code>/root</code> automatically at every boot.</p></details>
+    <details><summary>How do I install more software?</summary><p>With <code>spk</code>, Senja's own package manager. Run <code>spk install git nodejs python vim</code> in the terminal, or <code>spk search</code> to see what is available: Node.js, CPython with pip, Git, curl, OpenSSL, Vim, nano, tmux, htop and more. Packages are compressed squashfs images that are mounted rather than unpacked, so they hardly use RAM. The package index is signed with ed25519 and every package is checked by SHA-256. With a <code>SENJA_DATA</code> partition (or the disk that comes with the portable bundles) installed packages survive a reboot.</p></details>
+    <details><summary>Can I run a browser or LibreOffice?</summary><p>Not yet. The desktop does not run X11 or Wayland apps, so large GUI apps like Firefox or LibreOffice won't start. An optional X11 compatibility layer is on the roadmap. For web development, use the browser on your own computer: the portable bundles forward ports 3000, 5173 and 8080 from Senja, so <code>http://localhost:3000</code> opens your app.</p></details>
+    <details><summary>Can I build web apps with Next.js or Vite?</summary><p>Yes. Run <code>spk install nodejs git</code>, then for example <code>npx create-next-app@latest app &amp;&amp; cd app &amp;&amp; npm run dev -- -H 0.0.0.0</code> and open <code>http://localhost:3000</code> on your computer. Give Senja at least 2 GB of RAM for this; the portable bundles use half of your computer's RAM (up to 4 GB), and Senja adds compressed swap (zram) automatically. <code>npm install -g</code> and <code>pip install</code> go to <code>~/.local</code>.</p></details>
+    <details><summary>Will my files be saved?</summary><p>By default Senja is a live system, so changes are gone after you shut it down. To keep your home folder, create a partition (ext4, FAT or exFAT) labelled <code>SENJA_DATA</code>, for example on the same USB stick. Senja mounts it as <code>/root</code> automatically at every boot and keeps installed packages there too. The portable bundles already include such a disk (<code>senja-data.qcow2</code>).</p></details>
     <details><summary>Which graphics cards are supported?</summary><p>The full ISO detects Intel (HD/UHD/Iris/Arc), AMD Radeon and NVIDIA cards up to the GTX 10-series at boot and loads their native drivers. The desktop then runs at your monitor's native resolution and is synced to vsync, so there is no tearing. NVIDIA RTX cards (Turing and newer) need firmware that is too large to include, so they use the firmware framebuffer instead, which still works but runs at the resolution the firmware picked. Drawing is still done on the CPU; there is no 3D acceleration yet.</p></details>
     <details><summary>The screen goes black after the boot logo. What now?</summary><p>That means a GPU driver didn't work with your card. Reboot, type <code>safe</code> at the <code>boot:</code> prompt and press Enter. Senja then skips the native drivers and uses the firmware framebuffer. The <code>boot:</code> prompt appears when booting in BIOS/CSM mode. If you use UEFI and the screen is black, use the mini ISO, which has no native GPU drivers. Please email the output of <code>senja-hw</code> so the card can be fixed.</p></details>
     <details><summary>Does it support Wi-Fi or sound?</summary><p>Not in 0.1. Wi-Fi needs extra firmware, so use a cable or USB tethering from your phone for now. Both are planned and will use the same driver pack mechanism as the GPU drivers.</p></details>
-    <details><summary>Is the "python" command real Python?</summary><p>It is MicroPython 1.29, a compact implementation of Python 3. It covers most of the language and is good for learning and scripting, but it can't run packages from PyPI that depend on CPython.</p></details>
+    <details><summary>Is the "python" command real Python?</summary><p>It is MicroPython 1.29, a compact implementation of Python 3. It covers most of the language and is good for learning and scripting, but it can't run packages from PyPI that depend on CPython. For full CPython 3.15 with pip, run <code>spk install python</code> and use <code>python3</code>.</p></details>
     <details><summary>Is there a password?</summary><p>No. Senja boots straight into the desktop as <code>root</code>. It is meant as a personal live system for coding, not a multi-user server.</p></details>
     <details><summary>What about licenses?</summary><p>The Senja desktop and build scripts are MIT licensed. Upstream components keep their own licenses: Linux and BusyBox (GPLv2), musl (MIT), TinyCC (LGPL), GNU make (GPLv3), Lua and MicroPython (MIT), fonts (SIL OFL), and QEMU in the portable bundles (GPLv2). GPU firmware in the full ISO comes from linux-firmware and is redistributed under its own licenses, which are included next to the files. The exact upstream sources for this release are in <a href="downloads/upstream/">downloads/upstream/</a>.</p></details>
   </div>

@@ -31,3 +31,7 @@ CONFIG_FEATURE_MODUTILS_ALIAS=y
 CONFIG_FEATURE_MODUTILS_SYMBOLS=y
 CONFIG_DEFAULT_MODULES_DIR="/lib/modules"
 CONFIG_DEFAULT_DEPMOD_FILE="modules.dep"
+# wget HTTPS: pakai TLS bawaan BusyBox (tidak bergantung pada program openssl).
+# Sertifikat tidak diverifikasi di sini; spk memeriksa tanda tangan ed25519 + SHA-256.
+CONFIG_FEATURE_WGET_HTTPS=y
+# CONFIG_FEATURE_WGET_OPENSSL is not set

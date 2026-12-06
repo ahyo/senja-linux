@@ -57,6 +57,10 @@ config/               fragment konfigurasi kernel & BusyBox
 rootfs/               berkas konfigurasi sistem (init, jaringan, profil)
 desktop/              source Senja Desktop
 iso/                  konfigurasi bootloader
+build/ports.sh        toolchain GCC (musl) + pembangun paket spk
+ports/NAMA/build      resep paket spk
+tools/                spk-verify (verifikasi tanda tangan ed25519)
+rootfs/usr/bin/spk    pengelola paket
 ```
 
 ## Build
@@ -102,11 +106,43 @@ ada DRM, kembali ke `/dev/fb0`.
 
 `senja-hw` menampilkan hardware dan driver yang dipakai.
 
+## Paket (spk)
+
+`spk` memasang software tambahan dari https://senja-linux.online/packages/:
+
+```sh
+spk update                 # daftar paket terbaru
+spk search python
+spk install git nodejs python vim
+spk list | spk remove NAMA | spk upgrade
+```
+
+- Paket berupa image **squashfs** (`.spk`). Memasang = mount read-only di
+  `/run/spk/NAMA` lalu membuat symlink ke `/usr`, `/etc`, dst. Tidak ada yang
+  diekstrak ke RAM, jadi cocok untuk sistem live.
+- `INDEX` repo ditandatangani **ed25519** (kunci publik di `/etc/spk/senja.pub`)
+  dan setiap paket diperiksa SHA-256-nya.
+- Dengan partisi `SENJA_DATA`, paket disimpan di sana dan otomatis terpasang
+  lagi setiap boot. Tanpa partisi itu paket hilang saat dimatikan.
+- `pip` dan `npm -g` memasang ke `~/.local` (sudah ada di `PATH`).
+
+Membangun paket (cross-compile GCC 15 → musl, semua dari source upstream):
+
+```sh
+make toolchain             # sekali, cukup lama
+make pkg P="git python"    # -> out/packages/ (INDEX ditandatangani .keys/spk.key)
+make publish-packages
+```
+
+Kunci privat repo ada di `.keys/spk.key` (tidak ikut git). Simpan cadangannya:
+tanpa kunci itu paket baru tidak bisa diterima ISO yang sudah beredar.
+
 ## Menyimpan data
 
 Secara bawaan Senja berjalan dalam mode live. Beri label `SENJA_DATA` pada
 sebuah partisi (ext2/3/4, FAT, atau exFAT) dan folder rumah `/root` akan
-otomatis disimpan di sana setiap boot.
+otomatis disimpan di sana setiap boot, begitu juga paket spk. Paket portable
+Windows/Linux sudah membawa disk `senja-data.qcow2` untuk ini.
 
 ## Batasan saat ini
 
@@ -115,8 +151,9 @@ otomatis disimpan di sana setiap boot.
   terlalu besar).
 - Wi-Fi belum didukung (butuh firmware). Gunakan kabel atau USB tethering.
 - Belum ada suara.
-- Python yang tersedia adalah MicroPython (subset Python 3).
-- Belum ada package manager.
+- Python bawaan ISO adalah MicroPython; CPython lengkap lewat `spk install python`.
+- Belum ada browser grafis di dalam Senja. Untuk web dev, buka server dev
+  (port 3000/5173/8080 diteruskan oleh paket portable) dari browser host.
 
 ## Lisensi
 

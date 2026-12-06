@@ -1,7 +1,7 @@
 #!/bin/bash
 # Senja Linux - skrip build utama (dijalankan di dalam container build host).
 #
-#   build.sh [stage...]      stage: fetch musl busybox fonts desktop devtools
+#   build.sh [stage...]      stage: fetch musl busybox fonts desktop tools devtools
 #                                   rootfs kernel drivers iso all clean
 #
 # Setiap stage punya "stamp" sehingga build ulang hanya mengerjakan yang perlu.
@@ -54,6 +54,8 @@ stage_fetch() {
     fetch "$MICROPY_URL" >/dev/null
     fetch "$FONT_UI_URL" ui-font.ttf >/dev/null
     fetch "$FONT_MONO_URL" mono-font.ttf >/dev/null
+    fetch "$TWEETNACL_URL" >/dev/null
+    fetch "$TWEETNACL_H_URL" >/dev/null
 }
 
 # --------------------------------------------------------------------------
@@ -121,6 +123,17 @@ stage_fonts() {
 stage_desktop() {
     log "Senja Desktop (sde)"
     make -C "$SRC/desktop" CC="$MUSLCC" BUILD="$W/sde" -j"$JOBS"
+}
+
+# --------------------------------------------------------------------------
+# alat kecil milik Senja: spk-verify (tanda tangan ed25519 repo paket)
+stage_tools() {
+    log "spk-verify"
+    local t=$W/tools; mkdir -p "$t"
+    cp "$(fetch "$TWEETNACL_URL")" "$(fetch "$TWEETNACL_H_URL")" "$t/"
+    "$MUSLCC" -static -Os -Wall -I"$t" -o "$t/spk-verify" "$SRC/tools/spk-verify.c" "$t/tweetnacl.c"
+    strip "$t/spk-verify"
+    ls -la "$t/spk-verify"
 }
 
 # --------------------------------------------------------------------------
@@ -198,6 +211,8 @@ EOF
 
     # desktop + font
     install -Dm755 "$W/sde/sde" usr/bin/sde
+    install -Dm755 "$W/tools/spk-verify" usr/bin/spk-verify
+    [ -s etc/spk/senja.pub ] || { echo "rootfs/etc/spk/senja.pub kosong: jalankan 'ports.sh keygen'" >&2; exit 1; }
     mkdir -p usr/share/fonts/senja
     cp "$W"/fonts/*.ttf usr/share/fonts/senja/
 
@@ -328,12 +343,13 @@ run_stage() {
         busybox)  stage_busybox ;;
         fonts)    stage_fonts ;;
         desktop)  stage_desktop ;;
+        tools)    stage_tools ;;
         devtools) stage_devtools ;;
         rootfs)   stage_rootfs ;;
         kernel)   stage_kernel ;;
         drivers)  stage_drivers ;;
         iso)      stage_iso ;;
-        all)      for s in fetch musl busybox fonts desktop devtools rootfs kernel drivers iso; do run_stage $s; done ;;
+        all)      for s in fetch musl busybox fonts desktop tools devtools rootfs kernel drivers iso; do run_stage $s; done ;;
         clean)    rm -rf "${W:?}/rootfs" "${W:?}/sde" "${W:?}/iso" "${W:?}/src" "${W:?}/.stamps" "${OUT:?}"/*.iso ;;
         *) echo "stage tidak dikenal: $1" >&2; exit 1 ;;
     esac

@@ -1,0 +1,11 @@
+name=xz version=5.8.5
+desc="Kompresi XZ/LZMA (liblzma + alat xz)"
+license=0BSD
+url=https://github.com/tukaani-project/xz/releases/download/v$version/xz-$version.tar.xz
+sha256=753b33d20371fc0765e202763ef7771000b255fcb0b73951cf8c2baa86be47d2
+build() {
+    ./configure $HOSTCONF --disable-static --disable-doc --disable-scripts
+    make -j"$JOBS"
+    make install DESTDIR="$PKG"
+    rm -rf "$PKG"/usr/share/man
+}

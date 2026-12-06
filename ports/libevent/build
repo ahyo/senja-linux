@@ -1,0 +1,11 @@
+name=libevent version=2.1.13
+desc="Library notifikasi event (dipakai tmux)"
+license=BSD-3-Clause
+url=https://github.com/libevent/libevent/releases/download/release-$version-stable/libevent-$version-stable.tar.gz
+sha256=f7e9383b8c0baa81b687e5b5eecc01beefaf1b19b64151d95ed61647fe7a315c
+build() {
+    ./configure $HOSTCONF --disable-static --disable-openssl --disable-samples --disable-libevent-regress
+    make -j"$JOBS"
+    make install DESTDIR="$PKG"
+    rm -f "$PKG"/usr/bin/event_rpcgen.py
+}

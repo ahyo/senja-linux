@@ -1,0 +1,40 @@
+name=git version=2.56.1
+desc="Sistem kontrol versi Git"
+license=GPL-2.0
+url=https://www.kernel.org/pub/software/scm/git/git-$version.tar.xz
+sha256=f0b0bf89264b9bd2e1c640363e7529643989da76281600473c50745cd34a607f
+deps="curl openssl zlib"
+build() {
+    cat > config.mak <<MK
+prefix = /usr
+CC = $CC
+AR = $AR
+CFLAGS = -O2 -pipe
+LDFLAGS = -Wl,--as-needed
+uname_S = Linux
+uname_M = x86_64
+uname_O = GNU/Linux
+uname_R = 6.18
+NO_PERL = YesPlease
+NO_PYTHON = YesPlease
+NO_TCLTK = YesPlease
+NO_GETTEXT = YesPlease
+NO_EXPAT = YesPlease
+NO_REGEX = YesPlease
+NO_SVN_TESTS = YesPlease
+NO_INSTALL_HARDLINKS = YesPlease
+INSTALL_SYMLINKS = YesPlease
+CURL_LDFLAGS = -lcurl
+CURL_CFLAGS = -DSENJA_CURL
+CURL_CONFIG = $SYSROOT/usr/bin/curl-config
+NO_RUST = YesPlease
+USE_LIBPCRE2 =
+DEFAULT_PAGER = less
+DEFAULT_EDITOR = vi
+MK
+    make -j"$JOBS" all
+    make install DESTDIR="$PKG"
+    rm -rf "$PKG"/usr/share/gitweb "$PKG"/usr/share/git-gui "$PKG"/usr/share/gitk "$PKG"/usr/share/perl5
+    mkdir -p "$PKG/etc"
+    printf '[http]\n\tsslCAInfo = /etc/ssl/certs/ca-certificates.crt\n[init]\n\tdefaultBranch = main\n' > "$PKG/etc/gitconfig"
+}

@@ -1,0 +1,16 @@
+name=nodejs version=26.14.0
+desc="Runtime JavaScript Node.js (LTS) + npm"
+license=MIT
+# build musl resmi dari proyek Node.js (unofficial-builds.nodejs.org)
+url=https://unofficial-builds.nodejs.org/download/release/v$version/node-v$version-linux-x64-musl.tar.xz
+sha256=18ec96736b024ca08d6f4175465a52248becf10fc67493f584e2a716431e233f
+deps="gcc-libs"
+nostrip=1
+nosysroot=1
+build() {
+    mkdir -p "$PKG/usr"
+    cp -a "$S"/bin "$S"/include "$S"/lib "$PKG/usr/"
+    mkdir -p "$PKG/usr/share/licenses/nodejs"; cp "$S/LICENSE" "$PKG/usr/share/licenses/nodejs/"
+    # /usr read-only (squashfs): paket global npm dipasang ke ~/.local
+    printf 'prefix=${HOME}/.local\nupdate-notifier=false\nfund=false\n' > "$PKG/usr/lib/node_modules/npm/npmrc"
+}

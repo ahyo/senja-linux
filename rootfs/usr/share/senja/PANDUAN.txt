@@ -65,6 +65,23 @@ berjalan dari RAM, jadi sangat cepat.
   python       MicroPython (subset Python 3)
   vi           editor teks di terminal
 
+## Memasang software (spk)
+
+  spk update                 ambil daftar paket terbaru
+  spk search [kata]          cari paket
+  spk install git nodejs     pasang (dependensi ikut dipasang)
+  spk remove NAMA            hapus
+  spk upgrade                perbarui semua
+  spk list                   yang terpasang
+
+Contoh Next.js:
+  spk install nodejs git
+  npx create-next-app@latest app && cd app && npm run dev -- -H 0.0.0.0
+Buka http://localhost:3000 di browser komputer host (versi portable).
+
+pip install / npm install -g memasang ke ~/.local (sudah di PATH).
+Tanpa partisi SENJA_DATA, paket hilang saat Senja dimatikan.
+
 ## Menyimpan data secara permanen
 
 Secara bawaan semua perubahan hilang saat dimatikan (mode live).
@@ -72,7 +89,8 @@ Buat partisi (ext4 / FAT / exFAT) berlabel SENJA_DATA, misalnya:
 
     mkfs.ext2 -L SENJA_DATA /dev/sdb1
 
-Saat boot, folder rumah (/root) otomatis disimpan di partisi itu.
+Saat boot, folder rumah (/root) dan paket spk otomatis disimpan di
+partisi itu. Versi portable sudah membawa disk senja-data.qcow2.
 
 ## Hardware & kartu grafis
 

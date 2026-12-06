@@ -1,0 +1,10 @@
+name=gcc-libs version=15.3.0
+desc="Runtime GCC: libstdc++, libgcc_s, libatomic, libgomp (dibutuhkan program C++)"
+license=GPL-3.0-with-GCC-exception
+build() {
+    mkdir -p "$PKG/usr/lib"
+    local l=$TC/$TARGET/lib
+    [ -e "$l/libstdc++.so.6" ] || l=$TC/$TARGET/lib64
+    cp -a "$l"/libstdc++.so* "$l"/libgcc_s.so* "$l"/libatomic.so* "$l"/libgomp.so* "$PKG/usr/lib/"
+    rm -f "$PKG"/usr/lib/*.py
+}

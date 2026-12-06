@@ -1,4 +1,4 @@
-export PATH=/usr/bin:/usr/sbin:/bin:/sbin
+export PATH=$HOME/.local/bin:/usr/bin:/usr/sbin:/bin:/sbin
 export EDITOR=vi PAGER=less LANG=C.UTF-8
 export HISTFILE=$HOME/.ash_history
 if [ "$(id -u)" = 0 ]; then

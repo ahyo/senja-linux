@@ -1,0 +1,26 @@
+name=ncurses version=6.6
+desc="Library antarmuka terminal + database terminfo"
+license=MIT
+url=https://ftp.gnu.org/gnu/ncurses/ncurses-$version.tar.gz
+sha256=355b4cbbed880b0381a04c46617b7656e362585d52e9cf84a67e2009b749ff11
+build() {
+    ./configure $HOSTCONF --with-shared --without-normal --without-debug --without-ada \
+        --without-cxx-binding --without-tests --without-manpages --enable-widec \
+        --enable-overwrite --enable-pc-files --with-pkg-config-libdir=/usr/lib/pkgconfig \
+        --disable-stripping --with-build-cc=gcc --with-terminfo-dirs=/usr/share/terminfo \
+        --with-default-terminfo-dir=/usr/share/terminfo
+    make -j"$JOBS"
+    make install DESTDIR="$PKG"
+    # nama tanpa "w" untuk program yang mencari -lncurses / -ltinfo / <ncursesw/...>
+    cd "$PKG/usr/lib"
+    for l in ncurses form panel menu tinfo; do
+        [ -e lib${l}w.so ] || continue
+        ln -sf lib${l}w.so lib$l.so
+        [ -e pkgconfig/${l}w.pc ] && ln -sf ${l}w.pc pkgconfig/$l.pc
+    done
+    [ -e libtinfo.so ] || ln -sf libncursesw.so libtinfo.so
+    [ -e libtinfow.so ] || ln -sf libncursesw.so libtinfow.so
+    ln -sf libncursesw.so libcurses.so
+    ln -s . "$PKG/usr/include/ncursesw"
+    ln -s . "$PKG/usr/include/ncurses"
+}

@@ -5,6 +5,10 @@
 #   make run-uefi   jalankan ISO di QEMU (UEFI)
 #   make desktop    build ulang desktop + ISO saja (cepat)
 #   make drivers    build ulang modul GPU + firmware (drivers.sqfs) + ISO
+#   make toolchain  cross-compiler GCC untuk paket spk
+#   make pkg P="git vim"   bangun paket tertentu (+ dependensinya) -> out/packages/
+#   make packages   bangun semua paket di ports/
+#   make publish-packages  unggah repo paket ke server
 #   make shell      masuk ke container build
 #   make clean      hapus hasil build (cache unduhan tetap disimpan)
 
@@ -14,7 +18,7 @@ DOCKER  ?= docker
 RUNARGS := --rm --platform linux/amd64 -v $(CURDIR):/src -v $(VOLUME):/work
 ISO      = $(firstword $(wildcard out/senja-*-x86_64.iso))
 
-.PHONY: all image iso desktop drivers shell run run-uefi clean distclean
+.PHONY: all image iso desktop drivers toolchain pkg packages publish-packages shell run run-uefi clean distclean
 
 all: iso
 
@@ -25,10 +29,26 @@ iso: image
 	$(DOCKER) run $(RUNARGS) $(IMAGE) bash /src/build/build.sh all
 
 desktop: image
-	$(DOCKER) run $(RUNARGS) $(IMAGE) bash /src/build/build.sh desktop rootfs kernel iso
+	$(DOCKER) run $(RUNARGS) $(IMAGE) bash /src/build/build.sh desktop tools rootfs kernel iso
 
 drivers: image
 	$(DOCKER) run $(RUNARGS) $(IMAGE) bash /src/build/build.sh kernel drivers iso
+
+toolchain: image
+	$(DOCKER) run $(RUNARGS) $(IMAGE) bash /src/build/ports.sh toolchain
+
+pkg: image
+	$(DOCKER) run $(RUNARGS) $(IMAGE) bash -c 'bash /src/build/ports.sh build $(P) && rsync -a --delete /work/repo/x86_64/ /src/out/packages/'
+
+packages: image
+	$(DOCKER) run $(RUNARGS) $(IMAGE) bash -c 'bash /src/build/ports.sh all && rsync -a --delete /work/repo/x86_64/ /src/out/packages/'
+
+PKG_DEST ?= bee.project:/var/www/senja-linux.online/packages/x86_64/
+publish-packages:   # paket dulu, INDEX terakhir, berkas lama dihapus paling akhir
+	ssh bee.project mkdir -p /var/www/senja-linux.online/packages/x86_64
+	rsync -az -e ssh --exclude 'INDEX*' out/packages/ $(PKG_DEST)
+	rsync -az -e ssh out/packages/INDEX out/packages/INDEX.sig $(PKG_DEST)
+	rsync -az --delete -e ssh out/packages/ $(PKG_DEST)
 
 stage-%: image
 	$(DOCKER) run $(RUNARGS) $(IMAGE) bash /src/build/build.sh $*
@@ -36,7 +56,7 @@ stage-%: image
 shell: image
 	$(DOCKER) run -it $(RUNARGS) $(IMAGE) bash
 
-QEMU_COMMON = -m 1024 -smp 2 -vga std -device qemu-xhci -device usb-tablet \
+QEMU_COMMON = -m 2048 -smp 2 -cpu max -vga std -device qemu-xhci -device usb-tablet \
               -netdev user,id=n0 -device virtio-net-pci,netdev=n0
 
 run:
