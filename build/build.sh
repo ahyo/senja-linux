@@ -246,8 +246,9 @@ stage_tools() {
     strip "$t/senja-audio"
     "$MUSLCC" -static -Os -Wall -o "$t/senja-kexec" "$SRC/tools/senja-kexec.c"
     "$MUSLCC" -static -Os -Wall -o "$t/senja-mkgpt" "$SRC/tools/senja-mkgpt.c"
-    strip "$t/senja-kexec" "$t/senja-mkgpt"
-    ls -la "$t/spk-verify" "$t/senja-audio" "$t/senja-kexec" "$t/senja-mkgpt"
+    "$MUSLCC" -static -Os -Wall -o "$t/senja-efiboot" "$SRC/tools/senja-efiboot.c"
+    strip "$t/senja-kexec" "$t/senja-mkgpt" "$t/senja-efiboot"
+    ls -la "$t/spk-verify" "$t/senja-audio" "$t/senja-kexec" "$t/senja-mkgpt" "$t/senja-efiboot"
     stage_e2fs
 }
 
@@ -417,6 +418,7 @@ EOF
     install -Dm755 "$W/tools/senja-audio" usr/bin/senja-audio
     install -Dm755 "$W/tools/senja-kexec" usr/sbin/senja-kexec
     install -Dm755 "$W/tools/senja-mkgpt" usr/sbin/senja-mkgpt
+    install -Dm755 "$W/tools/senja-efiboot" usr/sbin/senja-efiboot
     for f in mke2fs tune2fs e2fsck; do rm -f "sbin/$f"; install -m755 "$W/e2fs/sbin/$f" "sbin/$f"; done
     ln -sf mke2fs sbin/mkfs.ext4; ln -sf e2fsck sbin/fsck.ext4; ln -sf tune2fs sbin/e2label
     [ -s etc/spk/senja.pub ] || { echo "rootfs/etc/spk/senja.pub kosong: jalankan 'ports.sh keygen'" >&2; exit 1; }

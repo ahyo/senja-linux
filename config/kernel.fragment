@@ -51,6 +51,7 @@ CONFIG_CMDLINE_BOOL=y
 CONFIG_CMDLINE="quiet loglevel=3 vt.global_cursor_default=0 fbcon=logo-pos:center fbcon=logo-count:1 video=Virtual-1:1280x800"
 CONFIG_EFI=y
 CONFIG_EFI_STUB=y
+CONFIG_EFIVAR_FS=y
 CONFIG_ACPI=y
 CONFIG_ACPI_BUTTON=y
 CONFIG_ACPI_AC=y

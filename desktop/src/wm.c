@@ -33,7 +33,7 @@ static Window *hover_win;   /* jendela terakhir yang menerima gerak pointer (unt
 enum {
     ACT_NONE, ACT_ABOUT, ACT_SETTINGS, ACT_MONITOR, ACT_LOGOUT, ACT_REBOOT, ACT_POWEROFF,
     ACT_NEW_TERM, ACT_NEW_EDITOR, ACT_NEW_FILES, ACT_SPOTLIGHT, ACT_CLOSE_WIN, ACT_QUIT_APP,
-    ACT_MINIMIZE, ACT_ZOOM, ACT_HELP, ACT_LAUNCHPAD, ACT_UPDATE, ACT_INSTALL, ACT_WIN_BASE = 500
+    ACT_MINIMIZE, ACT_ZOOM, ACT_HELP, ACT_LAUNCHPAD, ACT_UPDATE, ACT_INSTALL, ACT_REBOOT_WIN, ACT_WIN_BASE = 500
 };
 
 /* ------------------------------------------------------------ util */
@@ -720,6 +720,8 @@ static void build_menus(void)
     menu_add(m, NULL, NULL, 0, MI_SEP);
     menu_add(m, "Keluar ke Konsol", NULL, ACT_LOGOUT, 0);
     menu_add(m, "Mulai Ulang", NULL, ACT_REBOOT, 0);
+    /* PC dengan Windows di menu boot UEFI (rcS menandainya) */
+    if (!access("/run/senja-windows", F_OK)) menu_add(m, "Mulai Ulang ke Windows", NULL, ACT_REBOOT_WIN, 0);
     menu_add(m, "Matikan", NULL, ACT_POWEROFF, 0);
 
     m = &menus[nmenus++];
@@ -1755,6 +1757,12 @@ static void do_action(int act)
         break;
     case ACT_LOGOUT: wm_quit(); break;
     case ACT_REBOOT: sync(); spawn_detached("reboot"); break;
+    case ACT_REBOOT_WIN:
+        /* hanya boot berikutnya (BootNext); urutan boot biasa tidak berubah */
+        if (system("senja-efiboot next windows >/dev/null 2>&1") == 0) { sync(); spawn_detached("reboot"); }
+        else terminal_open(getenv("HOME"), "senja-efiboot next windows; echo; printf 'Gagal memilih Windows "
+                                           "untuk boot berikutnya. Tekan Enter. '; read _");
+        break;
     case ACT_POWEROFF: sync(); spawn_detached("poweroff"); break;
     }
 }

@@ -10,6 +10,8 @@ mount -t devpts devpts /dev/pts -o gid=5,mode=620
 mount -t tmpfs  shm /dev/shm -o mode=1777
 mount -t tmpfs  run /run -o mode=755
 mount -t tmpfs  tmp /tmp -o mode=1777
+# menu boot UEFI (senja-efiboot: "Mulai Ulang ke Windows", senja-install)
+[ -d /sys/firmware/efi/efivars ] && mount -t efivarfs efivarfs /sys/firmware/efi/efivars 2>/dev/null
 ln -sf /proc/self/fd /dev/fd 2>/dev/null
 ln -sf /proc/mounts /etc/mtab
 ln -sf /proc/self/fd/0 /dev/stdin; ln -sf /proc/self/fd/1 /dev/stdout; ln -sf /proc/self/fd/2 /dev/stderr
@@ -44,6 +46,12 @@ find_media() {
         [ -f /mnt/media/EFI/BOOT/BOOTX64.EFI ] && { media=$d; return 0; }
         umount /mnt/media
     fi
+    # berdampingan dengan Windows: kernel Senja di partisi UEFI milik Windows (\EFI\senja\senja.efi)
+    for d in $(blkid 2>/dev/null | sed -n 's/^\([^:]*\):.*TYPE="vfat".*/\1/p'); do
+        mount -t vfat -o ro "$d" /mnt/media 2>/dev/null || continue
+        [ -f /mnt/media/EFI/senja/senja.efi ] && { media=$d; return 0; }
+        umount /mnt/media
+    done
     return 1
 }
 
@@ -97,6 +105,8 @@ drv= ; drvbad=
 sys=$(sed -n 's/.*senja\.sys=\([0-9]*\).*/\1/p' /proc/cmdline)
 [ -n "$sys" ] && [ -f "/mnt/data/system/$sys/drivers.sqfs" ] && drv=/mnt/data/system/$sys/drivers.sqfs
 [ -z "$drv" ] && [ -f /mnt/media/senja/drivers.sqfs ] && drv=/mnt/media/senja/drivers.sqfs
+# berdampingan dengan Windows: partisi UEFI Windows terlalu kecil, paket driver ada di SENJA_DATA
+[ -z "$drv" ] && [ -f /mnt/data/system/base/drivers.sqfs ] && drv=/mnt/data/system/base/drivers.sqfs
 if [ -n "$drv" ] && mount -t squashfs -o ro,loop "$drv" /mnt/drivers 2>/dev/null; then
     if [ -d "/mnt/drivers/modules/$(uname -r)" ]; then echo "$drv" > /run/senja-drivers
     else umount /mnt/drivers; drvbad=1; fi
@@ -120,6 +130,9 @@ fi
 
 # SENJA_DATA di pengendali disk yang butuh driver dari paket: coba lagi setelah driver dimuat
 mount_data
+
+# ada Windows di menu boot UEFI? tampilkan "Mulai Ulang ke Windows" di menu Senja
+[ -d /sys/firmware/efi/efivars ] && senja-efiboot find windows >/dev/null 2>&1 && : > /run/senja-windows
 
 # user "senja" menjalankan aplikasi Flatpak (Chrome & Electron menolak berjalan sebagai root).
 # Rumahnya dan aplikasi Flatpak ikut tersimpan di SENJA_DATA bila ada.

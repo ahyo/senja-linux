@@ -117,6 +117,39 @@ menu Senja > Pasang ke Disk). Pilih disk, lalu ketik namanya untuk konfirmasi.
 - Pembaruan selanjutnya memakai `senja-update`.
 - `senja-install --list` menampilkan disk yang bisa dipakai tanpa mengubah apa pun.
 
+#### Berdampingan dengan Windows (dual-boot)
+
+Bila disk yang dipilih berisi Windows (UEFI/GPT), `senja-install` menawarkan
+pemasangan di samping Windows (`senja-install --beside /dev/X`):
+
+1. Di Windows, buka **Disk Management**, klik kanan **C:** > **Shrink Volume**,
+   lalu biarkan ruang hasilnya *Unallocated*. Minimal 4 GB, disarankan 30 GB
+   atau lebih. Senja tidak pernah mengubah ukuran partisi NTFS.
+2. Boot flashdisk Senja **dalam mode UEFI**, lalu jalankan `senja-install`.
+   - Partisi `SENJA_DATA` dibuat di ruang kosong itu (`senja-mkgpt --add`).
+     Tabel GPT utama dan cadangan diperiksa CRC-nya dulu, dan salinan tabel
+     lama disimpan di `SENJA_DATA/system/base/`.
+   - Kernel Senja disalin ke partisi UEFI Windows sebagai `\EFI\senja\senja.efi`,
+     dan paket driver disimpan di `SENJA_DATA/system/base/drivers.sqfs`.
+   - Entri "Senja Linux" ditambahkan ke menu boot UEFI (NVRAM) lewat
+     `senja-efiboot`. Anda memilih sistem bawaan; Windows yang disarankan.
+3. Partisi Windows dan Windows Boot Manager tidak diubah sama sekali.
+   Senja tidak memakai bootloader sendiri.
+
+Cara berpindah sistem:
+
+- **Windows ke Senja:** pilih "Senja Linux" di menu boot PC (F12/F11/F8/Esc),
+  atau di Windows buka Settings > System > Recovery > Advanced startup > Use a
+  device > Senja Linux.
+- **Senja ke Windows:** menu Senja > **Mulai Ulang ke Windows**. Ini hanya
+  berlaku untuk boot berikutnya (UEFI `BootNext`); urutan boot tidak berubah.
+
+**BitLocker:** Senja butuh Secure Boot dimatikan. Pada Windows yang memakai
+BitLocker, perubahan itu membuat Windows meminta **kunci pemulihan** (48 angka).
+Simpan kuncinya dulu (https://aka.ms/myrecoverykey), atau pilih *Suspend
+protection* di Windows sebelum mengubah pengaturan BIOS. `senja-install`
+mendeteksi partisi BitLocker dan meminta konfirmasi.
+
 ## Hardware & GPU
 
 `make` menghasilkan dua ISO:

@@ -120,13 +120,25 @@ Saat boot, folder rumah (/root), paket spk, aplikasi Flatpak dan
 
 ## Memasang Senja ke disk PC
 
-  senja-install            pilih disk lalu pasang (atau menu Senja > Pasang ke Disk)
-  senja-install --list     lihat disk yang bisa dipakai
+  senja-install                 pilih disk lalu pasang (atau menu Senja > Pasang ke Disk)
+  senja-install --list          lihat disk yang bisa dipakai
+  senja-install --beside /dev/X pasang di samping Windows di disk X
 
-SELURUH ISI DISK YANG DIPILIH DIHAPUS. Disk dibagi menjadi SENJA_BOOT
+Seluruh disk: SELURUH ISI DISK DIHAPUS. Disk dibagi menjadi SENJA_BOOT
 (512 MB, sistem Senja) dan SENJA_DATA (ext4, sisa disk). Isi SENJA_DATA yang
 sedang dipakai bisa ikut disalin. Setelah selesai: matikan PC, cabut
 flashdisk, lalu nyalakan. Disk ini menyala lewat UEFI (matikan Secure Boot).
+
+Di samping Windows: Windows tetap utuh. Sebelumnya, di Windows buka Disk
+Management, klik kanan C: > Shrink Volume, dan biarkan ruangnya
+"Unallocated" (minimal 4 GB, disarankan 30 GB+). senja-install membuat
+SENJA_DATA di ruang itu, menyalin kernel ke partisi UEFI Windows
+(\EFI\senja\senja.efi) dan menambah "Senja Linux" ke menu boot UEFI.
+  - Windows ke Senja: menu boot PC (F12/F11/F8/Esc) > Senja Linux, atau di
+    Windows: Settings > System > Recovery > Advanced startup > Use a device.
+  - Senja ke Windows: menu Senja > Mulai Ulang ke Windows.
+  - BitLocker: mematikan Secure Boot membuat Windows meminta kunci pemulihan.
+    Simpan kuncinya dulu (aka.ms/myrecoverykey) atau "Suspend protection".
 
 ## Memperbarui Senja (tanpa install ulang)
 

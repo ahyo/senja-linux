@@ -33,7 +33,7 @@ mark() { touch "$W/.stamps/$1"; }
 fetch() { # fetch URL [nama-file]
     local url=$1 f=$DL/${2:-$(basename "${1%%\?*}")}
     if [ ! -s "$f" ]; then
-        curl -fsSL --retry 4 --retry-delay 3 -o "$f.part" "$url" >&2
+        curl -fsSL --retry 6 --retry-delay 3 --retry-all-errors -C - -o "$f.part" "$url" >&2
         mv "$f.part" "$f"
     fi
     echo "$f"
