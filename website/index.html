@@ -111,8 +111,9 @@ figcaption{color:var(--muted);font-size:14.5px;margin-top:10px}
 .sha pre{background:var(--bg2);border:1px solid var(--line);border-radius:12px;padding:14px 16px;overflow-x:auto;color:var(--muted);margin:10px 0 0}
 
 /* tabs-like run guide */
-.steps{display:grid;grid-template-columns:repeat(2,1fr);gap:18px}
-@media(max-width:820px){.steps{grid-template-columns:1fr}}
+.steps{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+@media(max-width:820px){.steps{grid-template-columns:minmax(0,1fr)}}
+.grid>*,.gallery>*,.dl>*,.steps>*,.keys>*{min-width:0}
 pre.term{background:#0d0919;border:1px solid var(--line);border-radius:12px;padding:16px 18px;overflow-x:auto;margin:12px 0 0;color:#d8d0ee;line-height:1.55}
 pre.term .p{color:var(--sun)}
 pre.term .c{color:var(--dim)}
@@ -283,11 +284,11 @@ footer .wrap{display:flex;gap:24px;justify-content:space-between;flex-wrap:wrap}
       Source code: <a href="https://github.com/ahyo/senja-linux">github.com/ahyo/senja-linux</a> or <a href="downloads/senja-linux-0.1-src.tar.gz">senja-linux-0.1-src.tar.gz</a> (build scripts, configs, desktop) ·
       unmodified upstream sources: <a href="downloads/upstream/">downloads/upstream/</a> ·
       <a href="downloads/SHA256SUMS">SHA256SUMS</a>
-      <pre>372753907fa13a623717d728d2b6ff67a4b47e016175bb1c4c00b77f01b81b94  senja-linux-0.1-x86_64-mini.iso
-4b94b50012eb7c17013713ce9b6cf0e0b84c5ed7fcdc2d14df547ee238928600  senja-linux-0.1-x86_64.iso
-e2e01290b79042b33ce24c0ed87fd57f8165bc346e4757a09525b2dfe46c25fc  senja-linux-0.1-windows-x64.zip
-e23b8c88222a4717245f96d3b36dfe7522cf40cde71db83ee02df6d484484a51  senja-linux-0.1-portable-linux.tar.gz
-54fed350e41baa0a88e895f1c19cdc9c551cb315e24a59d3de31c5f5c2a845c6  senja-linux-0.1-src.tar.gz</pre>
+      <pre>019f346be19f38f5cf1acb4d10741d5f84de839d633add7347767ff59efa083b  senja-linux-0.1-x86_64-mini.iso
+4cb7c05007be4fb9aec3e08c91dd3ac8d8c76725ce639e992bad29b0e226332d  senja-linux-0.1-x86_64.iso
+a65c842612405e5ad43ca96a18a1cf2b47267b4077be04eacc097ecdaad20139  senja-linux-0.1-windows-x64.zip
+44c0c5f052ba90295e3f0109eb2cca59640df1fc95ae99fbc2e7ddd1337ecddd  senja-linux-0.1-portable-linux.tar.gz
+e3b72151b10c51fc59b777b8af8f83513390293a248d8c69c1efc9418eac4193  senja-linux-0.1-src.tar.gz</pre>
     </div>
   </div>
 </section>
@@ -322,7 +323,7 @@ e23b8c88222a4717245f96d3b36dfe7522cf40cde71db83ee02df6d484484a51  senja-linux-0.
 <pre class="term"><span class="p">$</span> qemu-system-x86_64 -m 1G -accel kvm -vga std \
     -device qemu-xhci -device usb-tablet \
     -cdrom senja-linux-0.1-x86_64-mini.iso</pre>
-        <p class="muted" style="margin-top:12px">VirtualBox and VMware also work. Choose "Other Linux (64-bit)".</p>
+        <p class="muted" style="margin-top:12px">VirtualBox and VMware also work on Intel and AMD computers. Choose "Other Linux (64-bit)". On a Mac with Apple silicon (M1 to M4), VirtualBox can only run ARM systems, so use the Linux / macOS bundle or UTM in "Emulate" mode instead.</p>
       </div>
     </div>
   </div>

@@ -19,7 +19,7 @@ DOCKER  ?= docker
 RUNARGS := --rm --platform linux/amd64 -v $(CURDIR):/src -v $(VOLUME):/work
 ISO      = $(firstword $(wildcard out/senja-*-x86_64.iso))
 
-.PHONY: all image iso desktop drivers toolchain pkg packages publish-packages publish-update shell run run-uefi clean distclean
+.PHONY: all image iso desktop drivers toolchain pkg packages publish-packages publish-update website-sums shell run run-uefi clean distclean
 
 all: iso
 
@@ -80,3 +80,8 @@ clean:
 
 distclean:
 	-$(DOCKER) volume rm $(VOLUME)
+
+website-sums:       # salin SHA256SUMS rilis terakhir ke halaman Download
+	python3 -c 'import re,sys; p="website/index.html"; s=open(p).read(); sums=open("out/release/SHA256SUMS").read().strip(); \
+	  n=re.sub(r"(<a href=\"downloads/SHA256SUMS\">SHA256SUMS</a>\s*<pre>)[^<]*(</pre>)", lambda m: m.group(1)+sums+m.group(2), s); \
+	  sys.exit("pola tidak ditemukan") if n==s and sums not in s else open(p,"w").write(n)'
