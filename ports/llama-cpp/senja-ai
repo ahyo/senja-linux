@@ -1,0 +1,223 @@
+#!/bin/sh
+# senja-ai - AI lokal di Senja (llama.cpp). Semua berjalan di PC ini; tanpa akun, tanpa cloud.
+#
+#   senja-ai models          daftar model pilihan (+ yang sudah diunduh)
+#   senja-ai pull NAMA       unduh model (diperiksa ukuran + SHA-256)
+#   senja-ai use NAMA        pilih model bawaan
+#   senja-ai chat [NAMA]     ngobrol di terminal
+#   senja-ai serve [NAMA]    jalankan server API lokal (OpenAI-compatible) di 127.0.0.1:8080
+#   senja-ai stop            hentikan server
+#   senja-ai status          model, server, ruang disk
+#   senja-ai rm NAMA         hapus model
+#   senja-ai agent [DIR]     agen coding (opencode) memakai server lokal
+#
+# Model disimpan di SENJA_DATA (/mnt/data/ai). Variabel: SENJA_AI_CTX (konteks, bawaan 16384),
+# SENJA_AI_PORT (bawaan 8080), SENJA_AI_HOME (lokasi penyimpanan).
+set -u
+PORT=${SENJA_AI_PORT:-8080}
+CTX=${SENJA_AI_CTX:-16384}
+if [ -n "${SENJA_AI_HOME:-}" ]; then AI=$SENJA_AI_HOME
+elif mountpoint -q /mnt/data 2>/dev/null; then AI=/mnt/data/ai
+else AI=${HOME:-/root}/.local/share/senja-ai; fi
+M=$AI/models
+RUN=/tmp/senja-ai-$(id -u)
+HF=https://huggingface.co/ggml-org
+
+# opencode (agen coding, MIT) - diunduh saat diminta, checksum dipatok
+OC_VER=2.4.5
+OC_URL=https://github.com/anomalyco/opencode/releases/download/v$OC_VER/opencode-linux-x64-musl.tar.gz
+OC_SIZE=132826503
+OC_SHA=1e6462599dc1ba45bd94a5c8a30b7a58939a1296ef801512f962cdd1758ed546
+
+B=$(printf '\033[1m'); G=$(printf '\033[32m'); Y=$(printf '\033[33m'); R=$(printf '\033[31m'); N=$(printf '\033[0m')
+[ -t 1 ] || { B=''; G=''; Y=''; R=''; N=''; }
+die() { echo "${R}senja-ai:${N} $*" >&2; exit 1; }
+msg() { echo "${B}::${N} $*"; }
+
+# nama|repo|berkas|ukuran|sha256|keterangan   (semua berlisensi Apache-2.0)
+MODELS='mini|Qwen3.5-0.8B-GGUF|Qwen3.5-0.8B-Q4_0.gguf|563036064|57d1997790d1744fba5b40a7317df71ea5e2acee28c47e78f0cce39c0703f8cf|Qwen3.5 0.8B: sangat cepat, untuk PC lama (RAM 2 GB+)
+kecil|gemma-4-E2B-it-GGUF|gemma-4-E2B-it-Q4_0.gguf|2841481184|8e30dff3ac4c8434c49a7036fa15564bdbb6044e42bf04550bf1a096ad7e6a52|Gemma 4 E2B: ringan, bahasa sehari-hari (RAM 6 GB+)
+sedang|Qwen3.5-4B-GGUF|Qwen3.5-4B-Q4_K_M.gguf|3032091584|217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14|Qwen3.5 4B: seimbang, disarankan (RAM 8 GB+)
+coder|Qwen3-Coder-30B-A3B-Instruct-GGUF|Qwen3-Coder-30B-A3B-Instruct-Q4_K_M.gguf|17988419552|f6050b4da22869aa3fb9d94bb3314e9fc5a027d4741c1f97761c387d6b2b2335|Qwen3 Coder 30B-A3B: untuk agen coding (RAM 24 GB+)'
+
+field() { echo "$MODELS" | awk -F'|' -v n="$1" -v f="$2" '$1 == n { print $f }'; }
+known() { [ -n "$(field "$1" 1)" ]; }
+gbs() { awk -v b="$1" 'BEGIN { printf "%.1f GB", b / 1e9 }'; }
+mem_kb() { awk '/^MemTotal:/ { print $2 }' /proc/meminfo; }
+file_of() { echo "$M/$(field "$1" 3)"; }
+have() { [ -f "$(file_of "$1")" ]; }
+current() {
+    n=$(cat "$AI/default" 2>/dev/null)
+    [ -n "$n" ] && known "$n" && have "$n" && { echo "$n"; return; }
+    for n in sedang kecil mini coder; do have "$n" && { echo "$n"; return; }; done
+}
+pick() { # pick [NAMA] -> nama model yang sudah diunduh
+    n=${1:-$(current)}
+    [ -n "$n" ] || die "belum ada model. Unduh dulu, mis.: senja-ai pull sedang   (lihat: senja-ai models)"
+    known "$n" || die "model tidak dikenal: $n (lihat: senja-ai models)"
+    have "$n" || die "model $n belum diunduh: senja-ai pull $n"
+    echo "$n"
+}
+
+# unduh URL BERKAS UKURAN SHA256 (bisa dilanjutkan bila terputus)
+download() {
+    url=$1 out=$2 size=$3 sha=$4
+    mkdir -p "$(dirname "$out")"
+    have_sz=$(wc -c 2>/dev/null < "$out.part" || echo 0)
+    if [ "$have_sz" -gt "$size" ]; then rm -f "$out.part"; have_sz=0; fi
+    if [ "$have_sz" -lt "$size" ]; then
+        if command -v curl >/dev/null; then
+            curl -fL --retry 5 --retry-delay 3 -C - -o "$out.part" "$url" || return 1
+        else
+            wget -c -O "$out.part" "$url" || return 1
+        fi
+    fi
+    got=$(wc -c < "$out.part")
+    [ "$got" = "$size" ] || { echo "ukuran tidak cocok ($got, seharusnya $size)" >&2; return 1; }
+    msg "memeriksa SHA-256"
+    s=$(sha256sum "$out.part" | cut -d' ' -f1)
+    [ "$s" = "$sha" ] || { rm -f "$out.part"; echo "SHA-256 tidak cocok: berkas dibuang" >&2; return 1; }
+    mv "$out.part" "$out"
+}
+
+cmd_models() {
+    mk=$(mem_kb)
+    echo "Model pilihan (lisensi terbuka Apache-2.0). RAM PC ini: $(awk -v k="$mk" 'BEGIN { printf "%.1f GB", k / 1048576 }')"
+    cur=$(current)
+    echo "$MODELS" | while IFS='|' read -r n repo f sz sha d; do
+        st=; [ -f "$M/$f" ] && st=" ${G}[terunduh]${N}"
+        [ "$n" = "$cur" ] && st="$st ${B}[bawaan]${N}"
+        [ $((sz / 1024 * 3 / 2)) -gt "$mk" ] && st="$st ${Y}[RAM kurang]${N}"
+        printf '  %s%-7s%s %8s  %s%s\n' "$B" "$n" "$N" "$(gbs "$sz")" "$d" "$st"
+    done
+    echo
+    echo "Unduh: senja-ai pull NAMA    Disimpan di: $M"
+}
+
+cmd_pull() {
+    n=${1:-}; [ -n "$n" ] || die "pakai: senja-ai pull NAMA (lihat: senja-ai models)"
+    known "$n" || die "model tidak dikenal: $n (lihat: senja-ai models)"
+    if have "$n"; then echo "Model $n sudah ada."; return 0; fi
+    mountpoint -q /mnt/data 2>/dev/null || [ -n "${SENJA_AI_HOME:-}" ] ||
+        echo "${Y}Catatan:${N} tidak ada SENJA_DATA; model disimpan di RAM dan hilang saat PC dimatikan."
+    sz=$(field "$n" 4)
+    mkdir -p "$M"
+    free=$(df -k "$M" | awk 'NR == 2 { print $4 }')
+    part=$(wc -c 2>/dev/null < "$(file_of "$n").part" || echo 0)
+    [ $(( (sz - part) / 1024 + 102400 )) -le "${free:-0}" ] ||
+        die "ruang disk kurang: perlu $(gbs "$sz"), sisa $(gbs $((free * 1024)))"
+    [ $((sz / 1024)) -lt "$(mem_kb)" ] ||
+        echo "${Y}Catatan:${N} model ini lebih besar dari RAM PC ini; akan sangat lambat atau gagal."
+    msg "mengunduh $n ($(field "$n" 3), $(gbs "$sz")) dari Hugging Face (ggml-org)"
+    download "$HF/$(field "$n" 2)/resolve/main/$(field "$n" 3)" "$(file_of "$n")" "$sz" "$(field "$n" 5)" ||
+        die "unduhan gagal; jalankan lagi perintah yang sama untuk melanjutkan"
+    [ -s "$AI/default" ] || echo "$n" > "$AI/default"
+    echo "${G}Selesai.${N} Coba: senja-ai chat $n"
+}
+
+cmd_use() { n=$(pick "${1:-}") || exit 1; echo "$n" > "$AI/default"; echo "Model bawaan: $n"; }
+
+cmd_rm() {
+    n=${1:-}; known "$n" || die "pakai: senja-ai rm NAMA"
+    rm -f "$(file_of "$n")" "$(file_of "$n").part"
+    [ "$(cat "$AI/default" 2>/dev/null)" = "$n" ] && rm -f "$AI/default"
+    echo "Model $n dihapus."
+}
+
+cmd_chat() {
+    n=$(pick "${1:-}") || exit 1
+    exec llama-cli -m "$(file_of "$n")" -c "$CTX" --no-mmproj
+}
+
+health() { wget -q -T 2 -O - "http://127.0.0.1:$PORT/health" 2>/dev/null | grep -q '"ok"'; }
+running() { [ -f "$RUN/server.pid" ] && kill -0 "$(cat "$RUN/server.pid")" 2>/dev/null; }
+
+cmd_serve() {
+    n=$(pick "${1:-}") || exit 1
+    if running; then
+        [ "$(cat "$RUN/server.model" 2>/dev/null)" = "$n" ] && health && { echo "Server sudah berjalan ($n) di http://127.0.0.1:$PORT"; return 0; }
+        cmd_stop >/dev/null
+    fi
+    mkdir -p "$RUN"
+    msg "menjalankan llama-server ($n, konteks $CTX) di 127.0.0.1:$PORT"
+    nohup llama-server -m "$(file_of "$n")" --host 127.0.0.1 --port "$PORT" --jinja -c "$CTX" \
+        --no-mmproj --alias "$n" > "$RUN/server.log" 2>&1 &
+    echo $! > "$RUN/server.pid"; echo "$n" > "$RUN/server.model"
+    i=0
+    while ! health; do
+        running || { tail -n 15 "$RUN/server.log" >&2; die "server berhenti (log: $RUN/server.log)"; }
+        i=$((i + 1)); [ $i -gt 300 ] && die "server belum siap setelah 5 menit (log: $RUN/server.log)"
+        sleep 1
+    done
+    echo "${G}Siap.${N} API: http://127.0.0.1:$PORT/v1 (model \"$n\"). Hentikan: senja-ai stop"
+}
+
+cmd_stop() {
+    running && kill "$(cat "$RUN/server.pid")" 2>/dev/null && echo "Server dihentikan." || echo "Server tidak berjalan."
+    rm -f "$RUN/server.pid" "$RUN/server.model"
+}
+
+cmd_status() {
+    echo "Penyimpanan : $M ($(df -h "$AI" 2>/dev/null | awk 'NR == 2 { print $4 " tersisa" }'))"
+    echo "Model bawaan: $(current || true)"
+    echo "Terunduh    :$(echo "$MODELS" | while IFS='|' read -r n r f s x d; do [ -f "$M/$f" ] && printf ' %s' "$n"; done)"
+    if running; then echo "Server      : berjalan ($(cat "$RUN/server.model")) di http://127.0.0.1:$PORT/v1"
+    else echo "Server      : tidak berjalan"; fi
+    [ -x "$AI/bin/opencode" ] && echo "Agen        : opencode $OC_VER terpasang"
+    return 0
+}
+
+cmd_agent() {
+    dir=${1:-$PWD}
+    oc=$AI/bin/opencode
+    if [ ! -x "$oc" ]; then
+        echo "Agen coding memakai ${B}opencode${N} $OC_VER (sumber terbuka, MIT, github.com/anomalyco/opencode)."
+        echo "Program ini dibuat pihak lain dan diunduh langsung dari rilis resminya ($(gbs $OC_SIZE));"
+        echo "isinya diperiksa dengan SHA-256 yang sudah dipatok di senja-ai."
+        printf 'Unduh sekarang? [y/N] '; read -r a
+        case "$a" in y|Y|ya|Ya) ;; *) echo "Dibatalkan."; return 1 ;; esac
+        t=$AI/bin/opencode-$OC_VER.tar.gz
+        download "$OC_URL" "$t" "$OC_SIZE" "$OC_SHA" || die "unduhan gagal; jalankan lagi untuk melanjutkan"
+        mkdir -p "$AI/bin/x" && tar -xzf "$t" -C "$AI/bin/x" || die "gagal membuka $t"
+        f=$(find "$AI/bin/x" -type f -name opencode | head -n 1)
+        [ -n "$f" ] || die "berkas opencode tidak ada di arsip"
+        mv "$f" "$oc" && chmod 755 "$oc"; rm -rf "$AI/bin/x" "$t"
+    fi
+    cmd_serve || exit 1
+    n=$(cat "$RUN/server.model")
+    cfg=$AI/opencode.json
+    cat > "$cfg" <<JSON
+{
+  "\$schema": "https://opencode.ai/config.json",
+  "provider": {
+    "senja": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "Senja AI (lokal)",
+      "options": { "baseURL": "http://127.0.0.1:$PORT/v1" },
+      "models": { "$n": { "name": "$n (llama.cpp lokal)", "limit": { "context": $CTX, "output": 4096 } } }
+    }
+  },
+  "model": "senja/$n",
+  "small_model": "senja/$n",
+  "autoupdate": false,
+  "share": "disabled"
+}
+JSON
+    [ "$n" = coder ] || echo "${Y}Tips:${N} untuk coding, model \"coder\" jauh lebih baik (butuh RAM 24 GB+)."
+    cd "$dir" || die "folder tidak ada: $dir"
+    OPENCODE_CONFIG=$cfg exec "$oc"
+}
+
+case "${1:-}" in
+    models|ls|list) cmd_models ;;
+    pull)   cmd_pull "${2:-}" ;;
+    use)    cmd_use "${2:-}" ;;
+    rm)     cmd_rm "${2:-}" ;;
+    chat)   cmd_chat "${2:-}" ;;
+    serve)  cmd_serve "${2:-}" ;;
+    stop)   cmd_stop ;;
+    status) cmd_status ;;
+    agent)  cmd_agent "${2:-}" ;;
+    ''|-h|--help|help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//' ;;
+    *) die "perintah tidak dikenal: $1 (lihat: senja-ai help)" ;;
+esac
