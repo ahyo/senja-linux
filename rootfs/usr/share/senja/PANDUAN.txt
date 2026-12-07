@@ -89,6 +89,18 @@ Dokumen Word (docx) dari terminal:
 Font pengganti Calibri/Arial/Times (fonts-office) ikut terpasang.
 Tanpa partisi SENJA_DATA, paket hilang saat Senja dimatikan.
 
+## AI lokal (llama.cpp)
+
+  spk install llama-cpp    pasang llama.cpp + senja-ai (butuh SENJA_DATA)
+  senja-ai models          model pilihan + kebutuhan RAM
+  senja-ai pull sedang     unduh model (mini/kecil/sedang/coder)
+  senja-ai chat            ngobrol di terminal
+  senja-ai serve           API lokal: http://127.0.0.1:8080/v1
+  senja-ai agent           agen coding (opencode) memakai model lokal
+  senja-ai status | stop | use NAMA | rm NAMA
+
+Semua berjalan di PC ini, tanpa akun dan tanpa cloud.
+
 ## Browser & aplikasi grafis (Flatpak)
 
 Butuh partisi SENJA_DATA (runtime Flatpak berukuran 1-2 GB).

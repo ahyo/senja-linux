@@ -237,6 +237,35 @@ Caladea (Cambria) dengan ukuran huruf yang sama, jadi tata letak PDF cocok
 dengan Word. Aplikasi grafis WordCraft belum bisa jalan karena butuh
 Wayland/X11 dan OpenGL.
 
+### AI lokal (llama.cpp)
+
+`spk install llama-cpp` memasang [llama.cpp](https://github.com/ggml-org/llama.cpp)
+(dibangun dari source) dan `senja-ai`. Semuanya berjalan di PC ini, tanpa akun
+dan tanpa cloud. Model disimpan di `SENJA_DATA/ai`.
+
+```
+senja-ai models          # model pilihan (Apache-2.0) + kebutuhan RAM
+senja-ai pull sedang     # unduh (ukuran + SHA-256 diperiksa, bisa dilanjutkan)
+senja-ai chat            # ngobrol di terminal
+senja-ai serve           # API OpenAI-compatible di http://127.0.0.1:8080/v1
+senja-ai agent           # agen coding (opencode) memakai server lokal
+```
+
+| Model | Ukuran | RAM |
+|-------|--------|-----|
+| `mini` (Qwen3.5 0.8B) | 0,6 GB | 2 GB+ |
+| `kecil` (Gemma 4 E2B) | 2,8 GB | 6 GB+ |
+| `sedang` (Qwen3.5 4B, disarankan) | 3,0 GB | 8 GB+ |
+| `coder` (Qwen3 Coder 30B-A3B) | 18 GB | 24 GB+ |
+
+- Backend CPU dibuat untuk semua generasi x86-64 (SSE4.2 sampai AVX-512) dan
+  dipilih otomatis saat berjalan. Belum ada akselerasi GPU.
+- `senja-ai agent` mengunduh [opencode](https://github.com/anomalyco/opencode)
+  2.4.5 (MIT) dari rilis resminya hanya setelah Anda setuju; checksum-nya
+  dipatok. Untuk coding, model `coder` jauh lebih baik daripada model kecil.
+- `llama-server` tidak menyertakan UI web (butuh build npm); pakai `chat`,
+  `agent`, atau API-nya.
+
 ### Aplikasi grafis: Chromium, Chrome, dll. (Flatpak)
 
 ```sh

@@ -284,11 +284,11 @@ footer .wrap{display:flex;gap:24px;justify-content:space-between;flex-wrap:wrap}
       Source code: <a href="https://github.com/ahyo/senja-linux">github.com/ahyo/senja-linux</a> or <a href="downloads/senja-linux-0.1-src.tar.gz">senja-linux-0.1-src.tar.gz</a> (build scripts, configs, desktop) ·
       unmodified upstream sources: <a href="downloads/upstream/">downloads/upstream/</a> ·
       <a href="downloads/SHA256SUMS">SHA256SUMS</a>
-      <pre>9780dfa07a246e71f48d1a5d2573189cc17b583caa60df4e7d2fd6830bb803df  senja-linux-0.1-x86_64-mini.iso
-aff84c17724ee34cabbd622fad81f30c883d0b37b00e1cac091871deaf1ae3e0  senja-linux-0.1-x86_64.iso
-6c347a4d178e960883b4e3ba74e0b5a4e43255e84effe98b246db4b9e8cf14cb  senja-linux-0.1-windows-x64.zip
-ca0e0b23e19d7e8ee7220b815675bab8301e536d0a47d8a85fe8dd8c210e7168  senja-linux-0.1-portable-linux.tar.gz
-5a81a21243b1da2dda54328ce834fa317952558bcfcb9a989f845d1658b7ef59  senja-linux-0.1-src.tar.gz</pre>
+      <pre>c241b78e3f28cc2eef2bdb29e26d26ea8dd7fcc56e089e307595c0f4adaf45ed  senja-linux-0.1-x86_64-mini.iso
+33b2e677d0a1efbaf0da1a8920329415c2d8ef5af7fca8d770bfcfb724c7723a  senja-linux-0.1-x86_64.iso
+0d829bce83f3a92f0d787be0032c2ed30cad0b422c2615d7e49f6707ae1238b0  senja-linux-0.1-windows-x64.zip
+df0208d6838bfdca9073b86c34293ea7d123061fdc8fe53aa949cd3423462534  senja-linux-0.1-portable-linux.tar.gz
+77da9bbd43f0ba5fe1f9f5ac45b197bb3764b2b4cdf9575e190cff2daf7e3f22  senja-linux-0.1-src.tar.gz</pre>
     </div>
   </div>
 </section>
@@ -317,7 +317,7 @@ ca0e0b23e19d7e8ee7220b815675bab8301e536d0a47d8a85fe8dd8c210e7168  senja-linux-0.
 <pre class="term"><span class="c"># Linux / macOS. Use the full ISO. This erases the stick!</span>
 <span class="p">$</span> sudo dd if=senja-linux-0.1-x86_64.iso of=/dev/sdX bs=4M conv=fsync</pre>
         <p class="muted" style="margin-top:12px">On Windows, use <a href="https://rufus.ie">Rufus</a> in "DD image" mode or <a href="https://etcher.balena.io">balenaEtcher</a>. Turn off Secure Boot, because the image is not signed. If the screen stays black after the logo, type <code>safe</code> at the <code>boot:</code> prompt.</p>
-        <p class="muted">To start without the USB stick, run <code>senja-install</code> in Senja, or choose "Pasang ke Disk…" in the Senja menu. It erases the disk you pick and installs Senja there. The installed disk starts through UEFI.</p>
+        <p class="muted">To start without the USB stick, run <code>senja-install</code> in Senja, or choose "Pasang ke Disk…" in the Senja menu. It can use a whole disk, or install next to Windows without touching it (see the FAQ). The installed system starts through UEFI.</p>
       </div>
       <div class="card">
         <h3>Your own VM</h3>
@@ -385,6 +385,27 @@ ca0e0b23e19d7e8ee7220b815675bab8301e536d0a47d8a85fe8dd8c210e7168  senja-linux-0.
       <p>How Senja has grown, newest first. Every step is a commit on <a href="https://github.com/ahyo/senja-linux">GitHub</a>, so you can see exactly what changed.</p>
     </div>
     <ol class="tl">
+      <li>
+        <div class="when">7 December 2026</div>
+        <h3>Local AI and a coding agent</h3>
+        <ul>
+          <li>New package <code>llama-cpp</code>: llama.cpp built from source for Senja, with CPU code for every generation of x86-64 processor, chosen automatically when it starts.</li>
+          <li>New command <code>senja-ai</code> to download a model (four Apache-2.0 models from 0.6 to 18 GB, each checked with SHA-256), chat in the terminal, or run a local OpenAI-compatible API.</li>
+          <li><code>senja-ai agent</code> starts the open-source coding agent opencode, set up to use the model on your own PC. It is only downloaded after you agree, from its official release with a pinned checksum.</li>
+        </ul>
+        <a class="src" href="https://github.com/ahyo/senja-linux/commit/01346f6">commit 01346f6</a>
+      </li>
+      <li>
+        <div class="when">7 December 2026</div>
+        <h3>Install Senja next to Windows</h3>
+        <ul>
+          <li><code>senja-install</code> now offers to install next to Windows when the chosen disk has it. Windows partitions are never resized or written to: you shrink <code>C:</code> in Windows first, and Senja puts its data partition in the free space.</li>
+          <li>No extra bootloader. Senja adds itself to the PC's own UEFI boot menu as "Senja Linux", and you choose whether Windows or Senja starts by default. Windows is the suggested default.</li>
+          <li>A new "Mulai Ulang ke Windows" item in the Senja menu restarts straight into Windows once, without changing the boot order.</li>
+          <li>The installer warns about BitLocker before anything is changed, checks both copies of the partition table first, and keeps a backup of the old table on the Senja data partition.</li>
+        </ul>
+        <a class="src" href="https://github.com/ahyo/senja-linux/commit/22030c3">commit 22030c3</a>
+      </li>
       <li>
         <div class="when">7 December 2026</div>
         <h3>Install Senja on a PC's own disk</h3>
@@ -523,6 +544,8 @@ ca0e0b23e19d7e8ee7220b815675bab8301e536d0a47d8a85fe8dd8c210e7168  senja-linux-0.
     <details><summary>Can I build web apps with Next.js or Vite?</summary><p>Yes. Run <code>spk install nodejs git</code>, then for example <code>npx create-next-app@latest app &amp;&amp; cd app &amp;&amp; npm run dev -- -H 0.0.0.0</code> and open <code>http://localhost:3000</code> on your computer. Give Senja at least 2 GB of RAM for this; the portable bundles use half of your computer's RAM (up to 4 GB), and Senja adds compressed swap (zram) automatically. <code>npm install -g</code> and <code>pip install</code> go to <code>~/.local</code>.</p></details>
     <details><summary>Will my files be saved?</summary><p>By default Senja is a live system, so changes are gone after you shut it down. To keep your home folder, create a partition (ext4, FAT or exFAT) labelled <code>SENJA_DATA</code>, for example on the same USB stick. Senja mounts it as <code>/root</code> automatically at every boot and keeps installed packages and Flatpak apps there too. The portable bundles already include such a disk (<code>senja-data.qcow2</code>).</p></details>
     <details><summary>How do I upgrade without reinstalling?</summary><p>Run <code>senja-update</code>, or choose "Perbarui Sistem…" in the Senja menu. You need a <code>SENJA_DATA</code> partition, where the new version is stored next to your files. The system itself is one file loaded into RAM, so an upgrade only replaces that file. Your files, packages and apps stay where they are, and the USB stick or ISO is never written to. At the next boot Senja starts from the USB stick or ISO as usual and then switches straight to the new version. If the new version fails to start twice, Senja goes back to the version on the USB stick, and <code>senja-update rollback</code> returns to the previous version at any time. Updates are signed with the same key as the package repository. Update packages with <code>spk upgrade</code> and Flatpak apps with <code>flatpak update</code>. Without a data partition, write the new ISO to the USB stick or replace the ISO in the portable folder.</p></details>
+    <details><summary>Can I run an AI model or coding agent locally?</summary><p>Yes, with a <code>SENJA_DATA</code> partition. Run <code>spk install llama-cpp</code>, which installs <a href="https://github.com/ggml-org/llama.cpp">llama.cpp</a> built from source and a small helper, <code>senja-ai</code>. <code>senja-ai models</code> lists four openly licensed (Apache-2.0) models and the RAM each needs, from <code>mini</code> (0.6 GB, for old PCs) to <code>coder</code> (18 GB, needs 24 GB of RAM). <code>senja-ai pull sedang</code> downloads one and checks its size and SHA-256. Then <code>senja-ai chat</code> chats in the terminal, and <code>senja-ai serve</code> starts an OpenAI-compatible API at <code>http://127.0.0.1:8080/v1</code>. <code>senja-ai agent</code> starts <a href="https://github.com/anomalyco/opencode">opencode</a>, an open-source coding agent, connected to that local server. It is downloaded from its official release only after you agree, and its checksum is pinned. Everything runs on your own PC, with no account and no cloud. It runs on the CPU and picks the fastest code path your processor supports, but there is no GPU acceleration yet, so a 4B model is comfortable for chat while the agent works best with <code>coder</code> on a PC with plenty of RAM.</p></details>
+    <details><summary>Can I keep Windows and install Senja next to it?</summary><p>Yes, on PCs that start Windows through UEFI (almost every PC from the last ten years). First make room in Windows: open Disk Management, right-click <code>C:</code>, choose Shrink Volume and leave the freed space unallocated (at least 4 GB, 30 GB or more is better). Then start the Senja USB stick in UEFI mode and run <code>senja-install</code>, or choose "Pasang ke Disk…" in the Senja menu, and pick "di samping Windows". Senja never resizes or writes to the Windows partitions. It creates its data partition in the free space, copies its system file to the PC's UEFI partition as <code>\EFI\senja\senja.efi</code> and adds "Senja Linux" to the PC's boot menu. There is no extra bootloader, so Windows keeps starting by default unless you choose otherwise. To start Senja, pick "Senja Linux" in the PC's boot menu (F12, F11, F8 or Esc depending on the brand), or in Windows go to Settings › System › Recovery › Advanced startup › Use a device. To go back, choose "Mulai Ulang ke Windows" in the Senja menu. Senja needs Secure Boot turned off. If Windows uses BitLocker, it will ask for the 48-digit recovery key after that change, so save the key first (aka.ms/myrecoverykey) or suspend BitLocker in Windows. The installer detects BitLocker and asks before going on.</p></details>
     <details><summary>Which graphics cards are supported?</summary><p>The full ISO detects Intel (HD/UHD/Iris/Arc), AMD Radeon and NVIDIA cards up to the GTX 10-series at boot and loads their native drivers. The desktop then runs at your monitor's native resolution and is synced to vsync, so there is no tearing. NVIDIA RTX cards (Turing and newer) need firmware that is too large to include, so they use the firmware framebuffer instead, which still works but runs at the resolution the firmware picked. Drawing is still done on the CPU; there is no 3D acceleration yet.</p></details>
     <details><summary>The screen goes black after the boot logo. What now?</summary><p>That means a GPU driver didn't work with your card. Reboot, type <code>safe</code> at the <code>boot:</code> prompt and press Enter. Senja then skips the native drivers and uses the firmware framebuffer. The <code>boot:</code> prompt appears when booting in BIOS/CSM mode. If you use UEFI and the screen is black, use the mini ISO, which has no native GPU drivers. Please email the output of <code>senja-hw</code> so the card can be fixed.</p></details>
     <details><summary>Does it support Wi-Fi or sound?</summary><p>Yes, with the full ISO. Wi-Fi works with most Intel, Realtek, MediaTek and Qualcomm Atheros cards, including WPA3. Click the network icon in the top bar to pick a network, or run <code>senja-wifi connect "Network name"</code>. Broadcom cards are not supported yet, so use a cable or USB tethering from your phone there. Sound works on Intel HD Audio and USB audio devices, and the volume keys work. On recent Intel laptops the speakers and headphones usually work, but the built-in digital microphone does not yet, because that needs the SOF driver. Run <code>senja-hw</code> to see what was detected.</p></details>
