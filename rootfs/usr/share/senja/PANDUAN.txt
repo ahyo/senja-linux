@@ -118,6 +118,16 @@ Buat partisi (ext4 / FAT / exFAT) berlabel SENJA_DATA, misalnya:
 Saat boot, folder rumah (/root), paket spk, aplikasi Flatpak dan
 /home/senja otomatis disimpan di partisi itu. Versi portable sudah membawa disk senja-data.qcow2.
 
+## Memasang Senja ke disk PC
+
+  senja-install            pilih disk lalu pasang (atau menu Senja > Pasang ke Disk)
+  senja-install --list     lihat disk yang bisa dipakai
+
+SELURUH ISI DISK YANG DIPILIH DIHAPUS. Disk dibagi menjadi SENJA_BOOT
+(512 MB, sistem Senja) dan SENJA_DATA (ext4, sisa disk). Isi SENJA_DATA yang
+sedang dipakai bisa ikut disalin. Setelah selesai: matikan PC, cabut
+flashdisk, lalu nyalakan. Disk ini menyala lewat UEFI (matikan Secure Boot).
+
 ## Memperbarui Senja (tanpa install ulang)
 
 Butuh partisi SENJA_DATA. Versi baru disimpan di sana; berkas, paket dan

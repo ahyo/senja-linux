@@ -27,6 +27,11 @@ LUA_URL=https://www.lua.org/ftp/lua-${LUA_VER}.tar.gz
 MICROPY_VER=1.29.0
 MICROPY_URL=https://github.com/micropython/micropython/releases/download/v${MICROPY_VER}/micropython-${MICROPY_VER}.tar.xz
 
+# mke2fs / e2fsck / tune2fs untuk senja-install (ext4 ber-journal, diperiksa saat boot)
+E2FS_VER=1.47.4
+E2FS_URL=https://mirrors.edge.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v${E2FS_VER}/e2fsprogs-${E2FS_VER}.tar.xz
+E2FS_SHA256=fd5bf388cbdbe006a3d3b318d983b2948382440acc85a87f1e7d108653e8db0b
+
 # Firmware GPU (hanya berkas yang diminta driver yang ikut, lihat stage_drivers)
 FIRMWARE_TAG=20261124
 FIRMWARE_GIT=https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git

@@ -28,7 +28,8 @@ mark() { touch "$W/.stamps/$1"; }
 fetch() { # fetch URL [nama-file]
     local url=$1 f=$DL/${2:-$(basename "${1%%\?*}")}
     if [ ! -s "$f" ]; then
-        curl -fsSL --retry 4 --retry-delay 3 -o "$f.part" "$url" >&2
+        # jaringan putus di tengah unduhan besar: ulangi dan lanjutkan dari posisi terakhir
+        curl -fsSL --retry 6 --retry-delay 3 --retry-all-errors -C - -o "$f.part" "$url" >&2
         mv "$f.part" "$f"
     fi
     echo "$f"
@@ -244,8 +245,31 @@ stage_tools() {
     "$MUSLCC" -static -Os -Wall -o "$t/senja-audio" "$SRC/tools/senja-audio.c" -lm
     strip "$t/senja-audio"
     "$MUSLCC" -static -Os -Wall -o "$t/senja-kexec" "$SRC/tools/senja-kexec.c"
-    strip "$t/senja-kexec"
-    ls -la "$t/spk-verify" "$t/senja-audio" "$t/senja-kexec"
+    "$MUSLCC" -static -Os -Wall -o "$t/senja-mkgpt" "$SRC/tools/senja-mkgpt.c"
+    strip "$t/senja-kexec" "$t/senja-mkgpt"
+    ls -la "$t/spk-verify" "$t/senja-audio" "$t/senja-kexec" "$t/senja-mkgpt"
+    stage_e2fs
+}
+
+# e2fsprogs: mke2fs, e2fsck, tune2fs statis (untuk senja-install dan pemeriksaan SENJA_DATA saat boot)
+stage_e2fs() {
+    local D=$W/e2fs
+    [ -x "$D/sbin/e2fsck" ] && [ "$(cat "$D/.ver" 2>/dev/null)" = "$E2FS_VER" ] && return
+    log "e2fsprogs $E2FS_VER (mke2fs, e2fsck, tune2fs)"
+    local a; a=$(fetch "$E2FS_URL")
+    echo "$E2FS_SHA256  $a" | sha256sum -c --quiet || { echo "checksum e2fsprogs salah" >&2; exit 1; }
+    local e; e=$(unpack "$a" e2fsprogs)
+    (cd "$e" && CC="$MUSLCC" CFLAGS="-Os" LDFLAGS="-static" ./configure --host=x86_64-linux-musl --prefix=/usr \
+        --disable-nls --disable-elf-shlibs --disable-fuse2fs --disable-uuidd --disable-defrag --disable-debugfs \
+        --disable-imager --disable-resizer --disable-e2initrd-helper --disable-fsck --disable-tdb \
+        --enable-libuuid --enable-libblkid >/dev/null &&
+        make -j"$JOBS" libs >/dev/null && make -C misc -j"$JOBS" mke2fs tune2fs >/dev/null &&
+        make -C e2fsck -j"$JOBS" e2fsck >/dev/null)
+    rm -rf "$D"; mkdir -p "$D/sbin"
+    install -m755 "$e/misc/mke2fs" "$e/misc/tune2fs" "$e/e2fsck/e2fsck" "$D/sbin/"
+    strip "$D"/sbin/*
+    echo "$E2FS_VER" > "$D/.ver"
+    ls -la "$D/sbin"
 }
 
 # --------------------------------------------------------------------------
@@ -392,6 +416,9 @@ EOF
     install -Dm755 "$W/tools/spk-verify" usr/bin/spk-verify
     install -Dm755 "$W/tools/senja-audio" usr/bin/senja-audio
     install -Dm755 "$W/tools/senja-kexec" usr/sbin/senja-kexec
+    install -Dm755 "$W/tools/senja-mkgpt" usr/sbin/senja-mkgpt
+    for f in mke2fs tune2fs e2fsck; do rm -f "sbin/$f"; install -m755 "$W/e2fs/sbin/$f" "sbin/$f"; done
+    ln -sf mke2fs sbin/mkfs.ext4; ln -sf e2fsck sbin/fsck.ext4; ln -sf tune2fs sbin/e2label
     [ -s etc/spk/senja.pub ] || { echo "rootfs/etc/spk/senja.pub kosong: jalankan 'ports.sh keygen'" >&2; exit 1; }
     mkdir -p usr/share/fonts/senja
     cp "$W"/fonts/*.ttf usr/share/fonts/senja/

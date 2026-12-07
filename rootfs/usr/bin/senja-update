@@ -32,7 +32,7 @@ dl() {
 }
 cmdline_sys() { sed -n 's/.*senja\.sys=\([0-9]*\).*/\1/p' /proc/cmdline; }
 staged()  { cat $SYS/current 2>/dev/null; }
-pretty()  { case "$1" in base|'') echo "bawaan USB/ISO" ;; *) echo "build $1" ;; esac; }
+pretty()  { case "$1" in base|'') echo "sistem bawaan (USB/ISO/disk)" ;; *) echo "build $1" ;; esac; }
 need_data() {
     mountpoint -q /mnt/data 2>/dev/null && return
     die "pembaruan butuh partisi SENJA_DATA untuk menyimpan versi baru.
@@ -127,7 +127,7 @@ cmd_install() {
 
 cmd_status() {
     s=$(cmdline_sys)
-    echo "Berjalan  : Senja $VERSION_ID, build $RUN ($([ -n "$s" ] && echo "pembaruan di SENJA_DATA" || echo "sistem bawaan USB/ISO"))"
+    echo "Berjalan  : Senja $VERSION_ID, build $RUN ($([ -n "$s" ] && echo "pembaruan di SENJA_DATA" || echo "sistem bawaan dari USB/ISO/disk"))"
     mountpoint -q /mnt/data 2>/dev/null || { echo "SENJA_DATA: tidak ada (pembaruan tidak tersedia)"; return 0; }
     c=$(staged)
     echo "Disiapkan : $(pretty "$c")"

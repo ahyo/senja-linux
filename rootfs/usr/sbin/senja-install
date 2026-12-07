@@ -1,0 +1,189 @@
+#!/bin/sh
+# senja-install - pasang Senja ke disk PC agar menyala tanpa flashdisk.
+#
+#   senja-install            pilih disk, lalu pasang (interaktif)
+#   senja-install --list     tampilkan disk yang bisa dipakai
+#
+# SELURUH ISI DISK YANG DIPILIH DIHAPUS. Hasilnya dua partisi (GPT):
+#   SENJA_BOOT  512 MB FAT32: kernel Senja (\EFI\BOOT\BOOTX64.EFI) + paket driver
+#   SENJA_DATA  sisa disk, ext4: folder rumah, paket spk, aplikasi Flatpak, pembaruan
+# Disk hasil instalasi menyala lewat UEFI (matikan Secure Boot).
+# Pembaruan selanjutnya cukup dengan: senja-update
+BOOT_MB=512
+W=/tmp/senja-install
+
+B=$(printf '\033[1m'); G=$(printf '\033[32m'); Y=$(printf '\033[33m'); R=$(printf '\033[31m'); N=$(printf '\033[0m')
+[ -t 1 ] || { B= G= Y= R= N=; }
+die()  { echo "${R}senja-install:${N} $*" >&2; cleanup; exit 1; }
+msg()  { echo "${B}::${N} $*"; }
+ask()  { printf '%s ' "$1"; read -r REPLY || REPLY=; }
+cleanup() {
+    umount $W/boot 2>/dev/null; umount $W/data 2>/dev/null
+    [ -n "${MEDIA_TMP:-}" ] && umount $W/media 2>/dev/null
+    rmdir $W/boot $W/data $W/media $W 2>/dev/null
+}
+
+# disk induk dari sebuah partisi: /dev/nvme0n1p2 -> nvme0n1, /dev/sdb -> sdb
+disk_of() {
+    d=${1##*/}
+    if [ -e "/sys/class/block/$d/partition" ]; then basename "$(readlink -f "/sys/class/block/$d/..")"
+    else echo "$d"; fi
+}
+gb()   { awk -v s="$1" 'BEGIN { printf "%.1f GB", s * 512 / 1e9 }'; }
+model() {
+    m=$(cat "/sys/block/$1/device/model" 2>/dev/null | sed 's/ *$//')
+    [ -n "$m" ] || m=$(cat "/sys/block/$1/device/name" 2>/dev/null)
+    [ "$(cat "/sys/block/$1/removable" 2>/dev/null)" = 1 ] && m="$m (bisa dilepas)"
+    case "$1" in vd*) m="${m:-disk virtual}" ;; esac
+    echo "${m:-tanpa nama}"
+}
+media_disk() {
+    m=$(sed -n 's/^media: \(\/dev\/[^ ]*\).*/\1/p' /run/senja-hw.log 2>/dev/null)
+    [ -n "$m" ] && disk_of "$m"
+}
+busy() { grep -q "^/dev/$1" /proc/mounts || swapon -s 2>/dev/null | grep -q "^/dev/$1"; }
+
+# disk yang boleh dipilih: bukan media boot Senja, bukan CD, minimal 4 GB
+candidates() {
+    md=$(media_disk)
+    for s in /sys/block/*; do
+        d=${s##*/}
+        case "$d" in loop*|ram*|zram*|sr*|dm-*|md*|nbd*|mmcblk*boot*|mmcblk*rpmb) continue ;; esac
+        [ "$d" = "$md" ] && continue
+        sz=$(cat "$s/size" 2>/dev/null); [ "${sz:-0}" -ge 8000000 ] || continue
+        echo "$d"
+    done
+}
+
+list() {
+    i=0
+    for d in $(candidates); do
+        i=$((i + 1))
+        st=; busy "$d" && st="  ${Y}[sedang dipakai]${N}"
+        printf '  %s%d)%s /dev/%-10s %10s  %s%s\n' "$B" $i "$N" "$d" "$(gb "$(cat /sys/block/$d/size)")" "$(model "$d")" "$st"
+        for p in /sys/block/$d/$d*; do
+            [ -e "$p/partition" ] || continue
+            pn=${p##*/}
+            info=$(blkid "/dev/$pn" 2>/dev/null | sed 's/^[^:]*: //; s/UUID="[^"]*" *//; s/PARTUUID="[^"]*" *//')
+            printf '       %-12s %10s  %s\n' "$pn" "$(gb "$(cat "$p/size")")" "${info:-(tanpa filesystem dikenal)}"
+        done
+    done
+    [ $i -gt 0 ] || echo "  (tidak ada disk lain selain media boot Senja)"
+}
+
+# kernel + paket driver yang sedang dipakai
+find_sources() {
+    sys=$(sed -n 's/.*senja\.sys=\([0-9]*\).*/\1/p' /proc/cmdline)
+    K=
+    [ -n "$sys" ] && [ -f "/mnt/data/system/$sys/vmlinuz" ] && K=/mnt/data/system/$sys/vmlinuz
+    for f in /mnt/media/boot/vmlinuz /mnt/media/EFI/BOOT/BOOTX64.EFI; do
+        [ -z "$K" ] && [ -f "$f" ] && K=$f
+    done
+    if [ -z "$K" ]; then            # media boot tidak terpasang: pasang sementara
+        m=$(sed -n 's/^media: \(\/dev\/[^ ]*\).*/\1/p' /run/senja-hw.log 2>/dev/null)
+        mkdir -p $W/media
+        [ -n "$m" ] && { mount -t iso9660 -o ro "$m" $W/media 2>/dev/null || mount -o ro "$m" $W/media 2>/dev/null; } &&
+            MEDIA_TMP=1
+        for f in $W/media/boot/vmlinuz $W/media/EFI/BOOT/BOOTX64.EFI; do [ -z "$K" ] && [ -f "$f" ] && K=$f; done
+    fi
+    [ -n "$K" ] || die "kernel Senja tidak ditemukan. Jalankan senja-install dari flashdisk/ISO Senja."
+    DRV=$(cat /run/senja-drivers 2>/dev/null)
+    [ -n "$DRV" ] && [ -f "$DRV" ] || DRV=
+}
+
+install_to() {
+    d=$1
+    [ -b "/dev/$d" ] || die "/dev/$d bukan disk"
+    candidates | grep -qx "$d" || die "/dev/$d tidak bisa dipakai (media boot Senja, CD, atau kurang dari 4 GB)"
+    busy "$d" && die "/dev/$d sedang dipakai (terpasang/di-mount). Disk berisi SENJA_DATA yang aktif tidak bisa ditimpa."
+    find_sources
+
+    echo
+    echo "${R}${B}SEMUA ISI /dev/$d AKAN DIHAPUS${N} ($(gb "$(cat /sys/block/$d/size)"), $(model "$d")):"
+    for p in /sys/block/$d/$d*; do
+        [ -e "$p/partition" ] && echo "    ${p##*/}  $(blkid "/dev/${p##*/}" 2>/dev/null | sed 's/^[^:]*: //')"
+    done
+    echo
+    echo "Akan dibuat:  SENJA_BOOT ${BOOT_MB} MB (UEFI)  +  SENJA_DATA ext4 (sisa disk)"
+    echo "Kernel     :  $K"
+    [ -n "$DRV" ] && echo "Driver     :  $DRV" ||
+        echo "Driver     :  ${Y}tidak ada${N} (ISO mini: tanpa driver GPU/Wi-Fi/suara; pakai ISO lengkap untuk PC)"
+    COPY=
+    if mountpoint -q /mnt/data 2>/dev/null; then
+        used=$(du -sm /mnt/data 2>/dev/null | cut -f1)
+        ask "Salin isi SENJA_DATA yang sekarang (berkas, paket, aplikasi: ${used:-?} MB) ke disk baru? [Y/n]"
+        case "$REPLY" in n|N|t|T) ;; *) COPY=1 ;; esac
+    fi
+    echo
+    ask "Ketik nama disk (${B}$d${N}) untuk menghapus dan memasang Senja, atau Enter untuk batal:"
+    [ "$REPLY" = "$d" ] || die "dibatalkan, disk tidak diubah"
+
+    case "$d" in *[0-9]) p=/dev/${d}p ;; *) p=/dev/$d ;; esac
+    msg "membuat tabel partisi GPT"
+    senja-mkgpt "/dev/$d" $BOOT_MB || die "gagal menulis tabel partisi"
+    i=0; while { [ ! -b ${p}1 ] || [ ! -b ${p}2 ]; } && [ $i -lt 50 ]; do mdev -s 2>/dev/null; sleep 0.1; i=$((i + 1)); done
+    [ -b ${p}2 ] || die "partisi baru tidak muncul (${p}1, ${p}2)"
+    msg "memformat ${p}1 (FAT32, SENJA_BOOT)"
+    mkfs.vfat -F 32 -n SENJA_BOOT ${p}1 >/dev/null || die "gagal memformat ${p}1"
+    msg "memformat ${p}2 (ext4, SENJA_DATA)"
+    mke2fs -q -F -t ext4 -L SENJA_DATA -m 1 ${p}2 || die "gagal memformat ${p}2"
+
+    mkdir -p $W/boot $W/data
+    mount -t vfat ${p}1 $W/boot || die "gagal memasang ${p}1"
+    msg "menyalin sistem Senja"
+    mkdir -p $W/boot/EFI/BOOT $W/boot/senja
+    cp "$K" $W/boot/EFI/BOOT/BOOTX64.EFI.new && mv $W/boot/EFI/BOOT/BOOTX64.EFI.new $W/boot/EFI/BOOT/BOOTX64.EFI ||
+        die "gagal menyalin kernel"
+    [ -n "$DRV" ] && { cp "$DRV" $W/boot/senja/drivers.sqfs || die "gagal menyalin paket driver"; }
+    cp /etc/os-release $W/boot/senja/os-release
+    printf 'Senja Linux - terpasang %s dari %s\n' "$(date '+%F %T')" "$K" > $W/boot/senja/INSTALL.txt
+    if [ -n "$COPY" ]; then
+        mount ${p}2 $W/data || die "gagal memasang ${p}2"
+        msg "menyalin isi SENJA_DATA (bisa beberapa menit)"
+        (cd /mnt/data && tar -cf - --exclude=./lost+found .) | (cd $W/data && tar -xpf -) ||
+            die "gagal menyalin isi SENJA_DATA"
+    fi
+    sync
+    cleanup
+    echo
+    echo "${G}${B}Senja terpasang di /dev/$d.${N}"
+    echo "Langkah berikutnya:"
+    echo "  1. Matikan PC (menu Senja > Matikan), lalu cabut flashdisk Senja."
+    echo "  2. Nyalakan PC. Bila Senja tidak langsung menyala, buka menu boot (F12/F11/Esc)"
+    echo "     atau pengaturan BIOS, lalu pilih disk ini (\"UEFI OS\" / nama disk)."
+    echo "  3. Secure Boot harus dimatikan."
+    [ -d /sys/firmware/efi ] || echo "${Y}Catatan:${N} PC ini sekarang menyala dalam mode BIOS/Legacy. Disk hasil install
+         hanya menyala lewat UEFI: aktifkan UEFI di pengaturan BIOS."
+    if mountpoint -q /mnt/data 2>/dev/null; then
+        echo "  SENJA_DATA lama ($(grep ' /mnt/data ' /proc/mounts | cut -d' ' -f1)) tidak diubah. Bila tetap tercolok,"
+        echo "  Senja memakai SENJA_DATA di disk yang sama dengan sistemnya."
+    fi
+}
+
+main() {
+    [ "$(id -u)" = 0 ] || die "perlu root"
+    for t in senja-mkgpt mkfs.vfat mke2fs blkid; do command -v $t >/dev/null || die "alat $t tidak ada"; done
+    case "${1:-}" in
+        --list|-l) list; return ;;
+        -h|--help|help) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; return ;;
+        /dev/*|[a-z]*) install_to "${1#/dev/}"; return ;;
+    esac
+    echo "${B}Pasang Senja ke disk${N}: PC menyala langsung dari disk ini, tanpa flashdisk."
+    echo "Isi disk yang dipilih akan ${R}dihapus seluruhnya${N}."
+    echo
+    list
+    set -- $(candidates)
+    [ $# -gt 0 ] || die "tidak ada disk yang bisa dipakai"
+    echo
+    ask "Pilih nomor disk (Enter untuk batal):"
+    case "$REPLY" in ''|*[!0-9]*) echo "Dibatalkan."; return ;; esac
+    [ "$REPLY" -ge 1 ] && [ "$REPLY" -le $# ] || die "nomor tidak ada"
+    eval d=\${$REPLY}
+    install_to "$d"
+}
+
+if [ "${1:-}" = menu ]; then
+    ( main ); echo; printf 'Tekan Enter untuk menutup. '; read -r _
+else
+    main "$@"
+fi

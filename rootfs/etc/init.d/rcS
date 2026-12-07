@@ -35,20 +35,42 @@ find_media() {
     for d in /dev/sr[0-9] /dev/sd[a-z] /dev/vd[a-z] /dev/nvme[0-9]n[0-9] /dev/mmcblk[0-9]; do
         [ -b "$d" ] || continue
         mount -t iso9660 -o ro "$d" /mnt/media 2>/dev/null || continue
-        if [ -f /mnt/media/boot/vmlinuz ]; then
-            media=$d
-            [ -f /mnt/media/senja/drivers.sqfs ] && return 0
-        fi
+        [ -f /mnt/media/boot/vmlinuz ] && { media=$d; return 0; }
         umount /mnt/media
     done
+    # Senja yang dipasang ke disk (senja-install): partisi UEFI berlabel SENJA_BOOT
+    d=$(findfs LABEL=SENJA_BOOT 2>/dev/null)
+    if [ -n "$d" ] && mount -t vfat -o ro "$d" /mnt/media 2>/dev/null; then
+        [ -f /mnt/media/EFI/BOOT/BOOTX64.EFI ] && { media=$d; return 0; }
+        umount /mnt/media
+    fi
     return 1
+}
+
+# disk induk sebuah partisi: /dev/nvme0n1p2 -> nvme0n1
+disk_of() {
+    local d=${1##*/}
+    if [ -e "/sys/class/block/$d/partition" ]; then basename "$(readlink -f "/sys/class/block/$d/..")"
+    else echo "$d"; fi
 }
 
 # penyimpanan persisten: partisi berlabel SENJA_DATA dipasang sebagai /root
 mount_data() {
     mountpoint -q /mnt/data && return 0
-    data=$(findfs LABEL=SENJA_DATA 2>/dev/null)
+    # lebih dari satu SENJA_DATA (mis. disk terpasang + flashdisk lama): pilih yang satu disk dengan sistem
+    local all p
+    all=$(blkid 2>/dev/null | sed -n 's/^\([^:]*\):.*LABEL="SENJA_DATA".*/\1/p')
+    data=$(echo "$all" | head -n 1)
+    [ -n "$data" ] || data=$(findfs LABEL=SENJA_DATA 2>/dev/null)
     [ -n "$data" ] || return 1
+    if [ -n "$media" ]; then
+        for p in $all; do [ "$(disk_of "$p")" = "$(disk_of "$media")" ] && data=$p; done
+    fi
+    # ext2/3/4: periksa dulu (cepat bila bersih; memperbaiki sisa mati listrik)
+    case "$(blkid "$data" 2>/dev/null)" in
+        *TYPE=\"ext*) command -v e2fsck >/dev/null && { e2fsck -p "$data" > /run/senja-fsck.log 2>&1
+            [ $? -ge 4 ] && echo "SENJA_DATA $data: e2fsck menemukan kesalahan (lihat /run/senja-fsck.log)" >> /run/senja-hw.log; } ;;
+    esac
     mkdir -p /mnt/data
     mount "$data" /mnt/data 2>/dev/null || return 1
     # senja-update: ada versi sistem lebih baru di SENJA_DATA? pindah ke sana (kexec)
@@ -94,7 +116,7 @@ fi
     else
         echo "paket driver: tidak ada${drvbad:+ (paket di $drv untuk kernel lain, bukan $(uname -r))}"
     fi
-} > /run/senja-hw.log 2>&1
+} >> /run/senja-hw.log 2>&1
 
 # SENJA_DATA di pengendali disk yang butuh driver dari paket: coba lagi setelah driver dimuat
 mount_data

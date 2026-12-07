@@ -67,7 +67,7 @@ tar -C "$SRC" --exclude='./out' --exclude='./desktop/build' --exclude='./website
     --transform "s,^\.,senja-linux-$V-src," -czf "$R/senja-linux-$V-src.tar.gz" .
 mkdir -p "$R/upstream"
 for f in "$LINUX_URL" "$MUSL_URL" "$BUSYBOX_URL" "$SYSLINUX_URL" "$MAKE_URL" "$LUA_URL" "$MICROPY_URL" \
-         "$LIBNL_URL" "$WPA_URL" "$IW_URL" "$WIFI_OPENSSL_URL" "$REGDB_URL"; do
+         "$LIBNL_URL" "$WPA_URL" "$IW_URL" "$WIFI_OPENSSL_URL" "$REGDB_URL" "$E2FS_URL"; do
     cp "$W/dl/$(basename "$f")" "$R/upstream/"
 done
 cp "$W/dl/tcc-$TCC_COMMIT.tar.gz" "$R/upstream/"

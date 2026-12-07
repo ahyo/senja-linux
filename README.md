@@ -101,6 +101,22 @@ sudo dd if=out/senja-0.1-x86_64.iso of=/dev/sdX bs=4M conv=fsync
 ISO bersifat hybrid, jadi bisa di-boot dari CD maupun USB, di mode BIOS
 ataupun UEFI.
 
+### Memasang ke disk PC (tanpa flashdisk)
+
+Boot dari flashdisk Senja, lalu jalankan `senja-install` di terminal (atau
+menu Senja > Pasang ke Disk). Pilih disk, lalu ketik namanya untuk konfirmasi.
+
+- **Seluruh isi disk yang dipilih dihapus.** Disk dibagi menjadi dua partisi
+  GPT, yaitu `SENJA_BOOT` (512 MB FAT32, berisi kernel Senja sebagai
+  `\EFI\BOOT\BOOTX64.EFI` dan paket driver) dan `SENJA_DATA` (ext4, sisa disk).
+- Isi SENJA_DATA yang sedang dipakai bisa ikut disalin.
+- Disk hasil instalasi menyala lewat **UEFI**, dan Secure Boot harus dimatikan.
+  PC lama yang hanya punya BIOS tetap memakai flashdisk.
+- `SENJA_DATA` diperiksa `e2fsck` setiap boot. Bila ada beberapa partisi
+  SENJA_DATA, dipilih yang satu disk dengan sistemnya.
+- Pembaruan selanjutnya memakai `senja-update`.
+- `senja-install --list` menampilkan disk yang bisa dipakai tanpa mengubah apa pun.
+
 ## Hardware & GPU
 
 `make` menghasilkan dua ISO:
