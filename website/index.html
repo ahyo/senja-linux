@@ -219,7 +219,7 @@ footer .wrap{display:flex;gap:24px;justify-content:space-between;flex-wrap:wrap}
       <div class="card"><div class="ic" style="background:rgba(139,92,246,.18)">{ }</div><h3>Code editor with F5 to run</h3><p>Syntax highlighting for C/C++, Python, JS/TS, Go, Rust, Lua, Shell, Makefile and Markdown. Undo/redo, search, auto-indent, bracket pairing and line moves. Press <kbd>F5</kbd> to save, compile and run.</p></div>
       <div class="card"><div class="ic" style="background:rgba(255,176,102,.16)">&gt;_</div><h3>Real terminal</h3><p>xterm-256color and truecolor emulation with scrollback, alternate screen, mouse selection, copy and paste, and font zoom. Good enough for <code>vi</code>, <code>top</code> and anything with colours.</p></div>
       <div class="card"><div class="ic" style="background:rgba(240,99,122,.16)">C</div><h3>Compilers included</h3><p>TinyCC with musl libc compiles C in milliseconds. You also get GNU make, Lua 5.4 and MicroPython, all available as soon as the system boots.</p></div>
-      <div class="card"><div class="ic" style="background:rgba(80,200,160,.16)">⌕</div><h3>Spotlight-style search</h3><p><kbd>Alt</kbd>+<kbd>Space</kbd> finds apps and files, does arithmetic, and runs shell commands. <kbd>Alt</kbd>+<kbd>Tab</kbd> switches between windows.</p></div>
+      <div class="card"><div class="ic" style="background:rgba(80,200,160,.16)">⌕</div><h3>Spotlight-style search</h3><p><kbd>Alt</kbd>+<kbd>Space</kbd> finds apps and files, does arithmetic, and runs shell commands. <kbd>F4</kbd> shows every installed app on one screen. <kbd>Alt</kbd>+<kbd>Tab</kbd> switches between windows.</p></div>
       <div class="card"><div class="ic" style="background:rgba(100,160,255,.16)">◐</div><h3>Native drivers, tear-free</h3><p>Graphics (Intel, AMD, older NVIDIA), sound and Wi-Fi are detected at boot and their drivers load automatically. The desktop runs at your screen's native resolution, synced to vsync, and scales up on HiDPI screens. Light and dark themes included.</p></div>
       <div class="card"><div class="ic" style="background:rgba(255,255,255,.08)">⚡</div><h3>Runs entirely in RAM</h3><p>Kernel and root filesystem live in one file, so the whole system loads into memory and every app opens instantly. You can keep your files on a USB partition labelled <code>SENJA_DATA</code>.</p></div>
     </div>
@@ -383,6 +383,16 @@ e23b8c88222a4717245f96d3b36dfe7522cf40cde71db83ee02df6d484484a51  senja-linux-0.
       <p>How Senja has grown, newest first. Every step is a commit on <a href="https://github.com/ahyo/senja-linux">GitHub</a>, so you can see exactly what changed.</p>
     </div>
     <ol class="tl">
+      <li>
+        <div class="when">7 December 2026</div>
+        <h3>One screen with every installed app</h3>
+        <ul>
+          <li>New "Aplikasi" screen: press <kbd>F4</kbd> or click the grid icon in the dock to see everything you can open, on one screen.</li>
+          <li>It lists the built-in Senja apps, apps from Flathub, and terminal programs such as Python, Lua, vim and htop. Terminal programs have a small <code>&gt;_</code> badge and open in a Terminal window.</li>
+          <li>Type to filter, use the arrow keys and Enter, or click. Long lists are split into pages.</li>
+        </ul>
+        <a class="src" href="https://github.com/ahyo/senja-linux/commit/8e2ba6d">commit 8e2ba6d</a>
+      </li>
       <li>
         <div class="when">7 December 2026</div>
         <h3>Older X11 apps through Xwayland</h3>
