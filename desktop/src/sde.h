@@ -215,6 +215,7 @@ void    wm_apply_theme(void);
 void    wm_config_save(void);
 void    wm_set_wallpaper(int idx);
 void    wm_spotlight(void);
+void    wm_launchpad(void);          /* semua aplikasi terpasang (F4) */
 void    wm_quit(void);
 int     wm_count_app(const AppClass *app);
 Window *wm_open_bare(const AppClass *app, int x, int y, int w, int h, int popup);
@@ -245,7 +246,7 @@ void wl_draw_cursor(Surface *s, int x, int y);
 void wl_quit(void);
 
 /* ikon */
-enum { IC_FILES, IC_TERMINAL, IC_CODE, IC_MONITOR, IC_SETTINGS, IC_SEARCH, IC_ABOUT, IC_COUNT };
+enum { IC_FILES, IC_TERMINAL, IC_CODE, IC_MONITOR, IC_SETTINGS, IC_SEARCH, IC_ABOUT, IC_APPS, IC_COUNT };
 void draw_icon(Surface *s, int id, int x, int y, int size);
 void draw_logo(Surface *s, float cx, float cy, float r, u32 c);
 void draw_file_icon(Surface *s, int x, int y, int size, int is_dir, const char *name);

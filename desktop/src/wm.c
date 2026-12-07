@@ -33,7 +33,7 @@ static Window *hover_win;   /* jendela terakhir yang menerima gerak pointer (unt
 enum {
     ACT_NONE, ACT_ABOUT, ACT_SETTINGS, ACT_MONITOR, ACT_LOGOUT, ACT_REBOOT, ACT_POWEROFF,
     ACT_NEW_TERM, ACT_NEW_EDITOR, ACT_NEW_FILES, ACT_SPOTLIGHT, ACT_CLOSE_WIN, ACT_QUIT_APP,
-    ACT_MINIMIZE, ACT_ZOOM, ACT_HELP, ACT_WIN_BASE = 500
+    ACT_MINIMIZE, ACT_ZOOM, ACT_HELP, ACT_LAUNCHPAD, ACT_WIN_BASE = 500
 };
 
 /* ------------------------------------------------------------ util */
@@ -354,10 +354,11 @@ static Window *popup_at(int x, int y)
 
 /* ------------------------------------------------------------ dock */
 typedef struct { int kind; int icon; const char *name; const AppClass *app; Window *win; } DockDef;
-enum { DK_APP, DK_SEARCH, DK_MIN, DK_RUN };
+enum { DK_APP, DK_SEARCH, DK_MIN, DK_RUN, DK_LAUNCH };
 
 static const DockDef DOCK[] = {
     { DK_SEARCH, IC_SEARCH, "Pencarian", NULL, NULL },
+    { DK_LAUNCH, IC_APPS, "Aplikasi", NULL, NULL },
     { DK_APP, IC_FILES, "Berkas", &APP_FILES, NULL },
     { DK_APP, IC_TERMINAL, "Terminal", &APP_TERMINAL, NULL },
     { DK_APP, IC_CODE, "Kode", &APP_EDITOR, NULL },
@@ -532,6 +533,7 @@ static void dock_click(int i)
 {
     DockSlot *s = &slots[i];
     if (s->def.kind == DK_SEARCH) wm_spotlight();
+    else if (s->def.kind == DK_LAUNCH) wm_launchpad();
     else if (s->def.kind == DK_MIN) wm_focus(s->def.win);
     else if (s->def.kind == DK_RUN) {
         for (int k = nwin - 1; k >= 0; k--) {
@@ -723,6 +725,7 @@ static void build_menus(void)
     menu_add(m, "Tentang Senja", NULL, ACT_ABOUT, 0);
     menu_add(m, NULL, NULL, 0, MI_SEP);
     menu_add(m, "Pencarian", "Alt+Spasi", ACT_SPOTLIGHT, 0);
+    menu_add(m, "Semua Aplikasi", "F4", ACT_LAUNCHPAD, 0);
     if (f) {
         menu_add(m, NULL, NULL, 0, MI_SEP);
         menu_add(m, "Keluar dari Aplikasi", "Super+Q", ACT_QUIT_APP, 0);
@@ -934,6 +937,18 @@ static void draw_menubar(void)
     int xr = SCR_W - SC(14);
     draw_status_icons(&xr);
 }
+
+/* status peluncur Aplikasi (lihat bagian "Aplikasi" di bawah) */
+typedef struct { char name[96], run[320]; int icon, term; const AppClass *app; } LApp;
+
+static struct {
+    int open, page, sel, hover;
+    InputBar in;
+    LApp *all;
+    int nall;
+    int vis[1024], nvis;
+    long scroll_t;
+} LP;
 
 /* ------------------------------------------------------------ Spotlight */
 enum { R_APP, R_FILE, R_RUN, R_CALC, R_EXT };
@@ -1163,6 +1178,7 @@ void wm_spotlight(void)
         return;
     }
     menu_close();
+    if (LP.open) wm_launchpad();
     for (int i = 0; i < SP.nfiles; i++) free(SP.files[i]);
     free(SP.files);
     SP.files = NULL;
@@ -1247,6 +1263,285 @@ static void spot_key(Event *e)
 
 /* ------------------------------------------------------------ pengalih jendela (Alt+Tab) */
 static struct { int on, sel; } SW;
+
+/* ------------------------------------------------------------ Aplikasi (peluncur, ala Launchpad) */
+/* Semua yang bisa dijalankan, dalam satu kisi: aplikasi bawaan Senja, aplikasi Flatpak dan
+   .desktop lain, serta program terminal yang terpasang (htop, vim, python, ...). */
+
+static int in_path(const char *cmd)
+{
+    const char *p = getenv("PATH");
+    char dir[256], f[400];
+    if (!p) p = "/bin:/usr/bin";
+    while (*p) {
+        size_t n = strcspn(p, ":");
+        snprintf(dir, sizeof dir, "%.*s", (int)n, p);
+        snprintf(f, sizeof f, "%s/%s", dir[0] ? dir : ".", cmd);
+        if (!access(f, X_OK)) return 1;
+        p += n + (p[n] == ':');
+    }
+    return 0;
+}
+
+static void lp_add(const char *name, const char *run, int icon, int term, const AppClass *app)
+{
+    LApp *na = realloc(LP.all, (LP.nall + 1) * sizeof *na);
+    if (!na) return;
+    LP.all = na;
+    LApp *a = &LP.all[LP.nall++];
+    *a = (LApp){ .icon = icon, .term = term, .app = app };
+    snprintf(a->name, sizeof a->name, "%s", name);
+    snprintf(a->run, sizeof a->run, "%s", run ? run : "");
+}
+
+static int lp_cmp(const void *a, const void *b)
+{
+    return strcasecmp(((const LApp *)a)->name, ((const LApp *)b)->name);
+}
+
+static void lp_scan(void)
+{
+    free(LP.all);
+    LP.all = NULL;
+    LP.nall = 0;
+    /* bawaan Senja: urutan tetap di depan */
+    lp_add("Berkas", NULL, IC_FILES, 0, &APP_FILES);
+    lp_add("Terminal", NULL, IC_TERMINAL, 0, &APP_TERMINAL);
+    lp_add("Kode", NULL, IC_CODE, 0, &APP_EDITOR);
+    lp_add("Monitor Aktivitas", NULL, IC_MONITOR, 0, &APP_MONITOR);
+    lp_add("Pengaturan", NULL, IC_SETTINGS, 0, &APP_SETTINGS);
+    lp_add("Pencarian", NULL, IC_SEARCH, 0, NULL);
+    lp_add("Tentang Senja", NULL, IC_ABOUT, 0, &APP_ABOUT);
+    int nfix = LP.nall;
+    /* aplikasi grafis: Flatpak + /usr/share/applications */
+    scan_ext_apps();
+    for (int i = 0; i < nextapps; i++) {
+        int dup = 0;
+        for (int k = nfix; k < LP.nall; k++) if (!strcmp(LP.all[k].name, extapps[i].name)) dup = 1;
+        if (!dup) lp_add(extapps[i].name, extapps[i].run, -2, 0, NULL);
+    }
+    /* program terminal interaktif yang terpasang (bawaan atau dari spk) */
+    static const struct { const char *name, *cmd, *alt; } TT[] = {
+        { "Python 3", "python3", NULL }, { "MicroPython", "python", "python3" }, { "Node.js", "node", NULL },
+        { "Lua", "lua", NULL }, { "Vim", "vim", NULL }, { "vi", "vi", "vim" }, { "nano", "nano", NULL },
+        { "htop", "htop", NULL }, { "tmux", "tmux", NULL }, { "Mixer Suara", "alsamixer", NULL },
+        { "Wi-Fi", "senja-wifi menu", NULL },
+    };
+    for (int i = 0; i < COUNT(TT); i++) {
+        char c[64];
+        snprintf(c, sizeof c, "%s", TT[i].cmd);
+        c[strcspn(c, " ")] = 0;
+        if (in_path(c) && !(TT[i].alt && in_path(TT[i].alt))) lp_add(TT[i].name, TT[i].cmd, -2, 1, NULL);
+    }
+    qsort(LP.all + nfix, LP.nall - nfix, sizeof *LP.all, lp_cmp);
+}
+
+static void lp_filter(void)
+{
+    LP.nvis = 0;
+    for (int i = 0; i < LP.nall && LP.nvis < COUNT(LP.vis); i++)
+        if (ci_contains(LP.all[i].name, LP.in.text) || ci_contains(LP.all[i].run, LP.in.text)) LP.vis[LP.nvis++] = i;
+    LP.page = 0;
+    LP.sel = LP.in.text[0] && LP.nvis ? 0 : -1;
+    LP.hover = -1;
+}
+
+/* batas bawah isi peluncur: di atas dock */
+static int lp_bottom(void) { return SCR_H - SC(6) - dock_panel_h() - SC(8); }
+
+/* tata letak kisi */
+typedef struct { int cols, rows, cw, ch, x0, y0, icon; } LGrid;
+static LGrid lp_grid(void)
+{
+    LGrid g;
+    g.cw = SC(150);
+    g.ch = SC(132);
+    g.icon = SC(76);
+    int top = SC(116), bottom = lp_bottom() - SC(64);
+    g.cols = CLAMP((SCR_W - SC(120)) / g.cw, 3, 8);
+    g.rows = CLAMP((bottom - top) / g.ch, 1, 6);
+    g.x0 = (SCR_W - g.cols * g.cw) / 2;
+    g.y0 = top + (bottom - top - g.rows * g.ch) / 2;
+    return g;
+}
+static int lp_pages(void)
+{
+    LGrid g = lp_grid();
+    int per = g.cols * g.rows;
+    return MAX((LP.nvis + per - 1) / per, 1);
+}
+static Rect lp_cell(int k)        /* k: indeks dalam halaman */
+{
+    LGrid g = lp_grid();
+    return (Rect){ g.x0 + (k % g.cols) * g.cw, g.y0 + (k / g.cols) * g.ch, g.cw, g.ch };
+}
+static int lp_at(int x, int y)    /* indeks dalam LP.vis, atau -1 */
+{
+    LGrid g = lp_grid();
+    int per = g.cols * g.rows;
+    for (int k = 0; k < per; k++) {
+        int i = LP.page * per + k;
+        if (i >= LP.nvis) break;
+        Rect c = lp_cell(k);
+        Rect hit = { c.x + SC(16), c.y, c.w - SC(32), c.h - SC(8) };
+        if (rect_has(hit, x, y)) return i;
+    }
+    return -1;
+}
+static Rect lp_dot(int p)
+{
+    int n = lp_pages(), sp = SC(20);
+    return (Rect){ SCR_W / 2 - n * sp / 2 + p * sp, lp_bottom() - SC(54), sp, SC(20) };
+}
+
+void wm_launchpad(void)
+{
+    wm_damage((Rect){ 0, 0, SCR_W, SCR_H });
+    if (LP.open) { LP.open = 0; return; }
+    menu_close();
+    if (SP.open) wm_spotlight();
+    SW.on = 0;
+    lp_scan();
+    inputbar_start(&LP.in, 0, "", "");
+    lp_filter();
+    LP.open = 1;
+}
+
+static void lp_run(int i)
+{
+    if (i < 0 || i >= LP.nvis) return;
+    LApp a = LP.all[LP.vis[i]];
+    wm_launchpad();
+    if (a.app) app_activate(a.app);
+    else if (a.icon == IC_SEARCH) wm_spotlight();
+    else if (a.term) terminal_open(getenv("HOME"), a.run);
+    else spawn_detached(a.run);
+}
+
+static void lp_set_page(int p)
+{
+    p = CLAMP(p, 0, lp_pages() - 1);
+    if (p == LP.page) return;
+    LP.page = p;
+    LP.hover = -1;
+    wm_damage((Rect){ 0, 0, SCR_W, SCR_H });
+}
+
+static void draw_launchpad(void)
+{
+    if (!LP.open) return;
+    fill_rect(&scene, 0, 0, SCR_W, SCR_H, ARGB(185, 14, 12, 24));
+    /* kotak cari */
+    int sw = SC(280), sh = SC(34), sx = (SCR_W - sw) / 2, sy = SC(48);
+    fill_rrect(&scene, sx, sy, sw, sh, SC(9), ARGB(45, 255, 255, 255));
+    stroke_rrect(&scene, sx, sy, sw, sh, SC(9), ARGB(60, 255, 255, 255));
+    u32 dim = ARGB(160, 255, 255, 255);
+    stroke_circle(&scene, sx + SC(19), sy + sh / 2 - SC(1), SC(5.5f), SC(1.6f), dim);
+    draw_line(&scene, sx + SC(23), sy + sh / 2 + SC(3), sx + SC(27), sy + sh / 2 + SC(7), SC(1.8f), dim);
+    int tx = sx + SC(36);
+    if (!LP.in.text[0]) text_draw_mid(&scene, FONT_UI, SC(15), tx, sy, sh, "Cari aplikasi", dim);
+    text_draw_mid(&scene, FONT_UI, SC(15), tx, sy, sh, LP.in.text, HEX(0xFFFFFF));
+    int cx = tx + text_width_n(FONT_UI, SC(15), LP.in.text, LP.in.cur);
+    fill_rect(&scene, cx + 1, sy + SC(8), SC(2), sh - SC(16), HEX(0xFFFFFF));
+
+    LGrid g = lp_grid();
+    int per = g.cols * g.rows;
+    if (!LP.nvis)
+        text_draw_center(&scene, FONT_UI, SC(16), (Rect){ 0, g.y0, SCR_W, SC(60) }, "Tidak ada aplikasi yang cocok", dim);
+    for (int k = 0; k < per; k++) {
+        int i = LP.page * per + k;
+        if (i >= LP.nvis) break;
+        LApp *a = &LP.all[LP.vis[i]];
+        Rect c = lp_cell(k);
+        if (i == LP.sel || i == LP.hover)
+            fill_rrect(&scene, c.x + SC(14), c.y - SC(6), c.w - SC(28), c.h - SC(4), SC(14),
+                       i == LP.sel ? ARGB(70, 255, 255, 255) : ARGB(36, 255, 255, 255));
+        int ix = c.x + (c.w - g.icon) / 2, iy = c.y + SC(4);
+        if (a->icon >= 0) draw_icon(&scene, a->icon, ix, iy, g.icon);
+        else draw_letter_icon(&scene, a->name, ix, iy, g.icon);
+        if (a->term) {                  /* lencana: program terminal */
+            int b = g.icon * 2 / 5, bx = ix + g.icon - b + SC(4), by = iy + g.icon - b + SC(4);
+            fill_rrect(&scene, bx, by, b, b, b / 4, HEX(0x1B1B21));
+            stroke_rrect(&scene, bx, by, b, b, b / 4, ARGB(90, 255, 255, 255));
+            text_draw_center(&scene, FONT_MONO_BOLD, b * 2 / 5, (Rect){ bx, by, b, b }, ">_", HEX(0x7CF29A));
+        }
+        int nw = text_width(FONT_UI, SC(13), a->name), maxw = c.w - SC(16);
+        int nx = c.x + (c.w - MIN(nw, maxw)) / 2;
+        text_draw_fit(&scene, FONT_UI, SC(13), nx, iy + g.icon + SC(8), SC(20), maxw, a->name, HEX(0xFFFFFF));
+    }
+    int np = lp_pages();
+    if (np > 1)
+        for (int p = 0; p < np; p++) {
+            Rect d = lp_dot(p);
+            fill_circle(&scene, d.x + d.w / 2.f, d.y + d.h / 2.f, SC(3.5f), p == LP.page ? HEX(0xFFFFFF) : ARGB(90, 255, 255, 255));
+        }
+    text_draw_center(&scene, FONT_UI, SC(12), (Rect){ 0, lp_bottom() - SC(26), SCR_W, SC(24) },
+                     "Tambah aplikasi:  flatpak install flathub NAMA   \xC2\xB7   spk install NAMA", ARGB(120, 255, 255, 255));
+}
+
+static void lp_key(Event *e)
+{
+    LGrid g = lp_grid();
+    int per = g.cols * g.rows, n = LP.nvis;
+    if (e->key == KEY_ESC) {
+        if (LP.in.text[0]) { LP.in.text[0] = 0; LP.in.cur = 0; lp_filter(); wm_damage((Rect){ 0, 0, SCR_W, SCR_H }); }
+        else wm_launchpad();
+        return;
+    }
+    if (e->key == KEY_ENTER || e->key == KEY_KPENTER) { lp_run(LP.sel >= 0 ? LP.sel : 0); return; }
+    if (e->key == KEY_PAGEDOWN) { lp_set_page(LP.page + 1); return; }
+    if (e->key == KEY_PAGEUP) { lp_set_page(LP.page - 1); return; }
+    int nav = e->key == KEY_LEFT || e->key == KEY_RIGHT || e->key == KEY_UP || e->key == KEY_DOWN;
+    if (nav && n) {
+        int s = LP.sel < 0 ? LP.page * per - 1 + (e->key == KEY_LEFT || e->key == KEY_UP ? 1 : 0) : LP.sel;
+        if (e->key == KEY_RIGHT) s++;
+        else if (e->key == KEY_LEFT) s--;
+        else if (e->key == KEY_DOWN) s += g.cols;
+        else s -= g.cols;
+        LP.sel = CLAMP(s, 0, n - 1);
+        LP.page = LP.sel / per;
+        wm_damage((Rect){ 0, 0, SCR_W, SCR_H });
+        return;
+    }
+    inputbar_key(&LP.in, e);
+    lp_filter();
+    wm_damage((Rect){ 0, 0, SCR_W, SCR_H });
+}
+
+static void lp_down(Event *e)
+{
+    int di = dock_hit(e->x, e->y);
+    if (di >= 0) {                      /* klik di dock: tutup peluncur, lalu jalankan ikon dock */
+        if (slots[di].def.kind != DK_LAUNCH) wm_launchpad();
+        dock_click(di);
+        return;
+    }
+    int i = lp_at(e->x, e->y);
+    if (i >= 0) { lp_run(i); return; }
+    int np = lp_pages();
+    for (int p = 0; p < np && np > 1; p++)
+        if (rect_has(rect_inflate(lp_dot(p), SC(4)), e->x, e->y)) { lp_set_page(p); return; }
+    int sw = SC(280), sx = (SCR_W - sw) / 2;
+    if (rect_has((Rect){ sx, SC(48), sw, SC(34) }, e->x, e->y)) return;
+    wm_launchpad();                     /* klik di area kosong: tutup */
+}
+
+static void lp_motion(Event *e)
+{
+    int h = lp_at(e->x, e->y);
+    if (h != LP.hover) { LP.hover = h; wm_damage((Rect){ 0, 0, SCR_W, SCR_H }); }
+}
+
+static void lp_scroll(Event *e)
+{
+    long t = now_ms();
+    if (t - LP.scroll_t < 300) return;          /* touchpad: satu halaman per gerakan */
+    int d = e->dy ? -e->dy : e->dx;
+    if (!d) return;
+    LP.scroll_t = t;
+    lp_set_page(LP.page + (d > 0 ? 1 : -1));
+}
+
 
 static Window *switch_list(int i)
 {
@@ -1412,6 +1707,7 @@ static void render(void)
     while (fo && fo->owner) fo = fo->owner;
     for (int i = 0; i < nwin; i++)
         if (!wins[i]->minimized && !wins[i]->closing && !wins[i]->popup) draw_window(wins[i], wins[i] == f || wins[i] == fo);
+    draw_launchpad();                   /* di bawah dock: dock tetap terlihat dan bisa diklik */
     draw_dock();
     draw_menubar();
     for (int i = 0; i < nwin; i++)
@@ -1436,6 +1732,7 @@ static void do_action(int act)
     case ACT_SETTINGS: app_activate(&APP_SETTINGS); break;
     case ACT_MONITOR: app_activate(&APP_MONITOR); break;
     case ACT_SPOTLIGHT: wm_spotlight(); break;
+    case ACT_LAUNCHPAD: wm_launchpad(); break;
     case ACT_NEW_TERM: terminal_open(getenv("HOME"), NULL); break;
     case ACT_NEW_EDITOR: editor_open(NULL); break;
     case ACT_NEW_FILES: files_open(getenv("HOME")); break;
@@ -1560,6 +1857,7 @@ static void handle_motion(Event *e)
         if (w->app->mouse) w->app->mouse(w, e, e->x - w->x, e->y - w->y - WTB(w));
         return;
     }
+    if (LP.open && !SP.open && !SW.on) { set_hover(NULL); set_cursor(CUR_ARROW); lp_motion(e); return; }
     if (SP.open || SW.on) { set_hover(NULL); set_cursor(CUR_ARROW); return; }
 
     /* menu: hover */
@@ -1625,6 +1923,7 @@ static void handle_down(Event *e)
     e->clicks = click_count;
 
     if (SW.on) return;
+    if (LP.open && !SP.open) { lp_down(e); return; }
     if (SP.open) {
         Rect b = spot_box();
         if (!rect_has(b, e->x, e->y)) { wm_spotlight(); return; }
@@ -1695,7 +1994,7 @@ static void handle_up(Event *e)
 static void handle_key(Event *e)
 {
     Window *rk = wm_focused();
-    if (!(rk && rk->app->raw_key && !SP.open && menu_open < 0 && !SW.on)) rk = NULL;
+    if (!(rk && rk->app->raw_key && !SP.open && !LP.open && menu_open < 0 && !SW.on)) rk = NULL;
     if (e->type == E_KEYUP) {
         if (rk) rk->app->raw_key(rk, e);
         if (SW.on && (e->key == KEY_LEFTALT || e->key == KEY_RIGHTALT || e->key == KEY_LEFTMETA || e->key == KEY_RIGHTMETA)) {
@@ -1730,6 +2029,8 @@ static void handle_key(Event *e)
     }
     if (e->key == KEY_SPACE && (m & (MOD_ALT | MOD_SUPER)) && !(m & MOD_CTRL)) { wm_spotlight(); return; }
     if (SP.open) { spot_key(e); return; }
+    if (e->key == KEY_F4 && !(m & (MOD_CTRL | MOD_ALT | MOD_SUPER))) { wm_launchpad(); return; }
+    if (LP.open) { lp_key(e); return; }
     if (menu_open >= 0) {
         Menu *mm = &menus[menu_open];
         if (e->key == KEY_ESC) menu_close();
@@ -1769,6 +2070,7 @@ static void handle_key(Event *e)
 static void handle_scroll(Event *e)
 {
     if (SP.open || menu_open >= 0) return;
+    if (LP.open) { lp_scroll(e); return; }
     if (e->y < MB_H && rect_has(status_vol, e->x, e->y)) { volume_change(e->dy > 0 ? 4 : -4, 0); return; }
     Window *w = win_at(e->x, e->y, 0);
     if (w && e->y >= w->y + WTB(w) && w->app->mouse) w->app->mouse(w, e, e->x - w->x, e->y - w->y - WTB(w));

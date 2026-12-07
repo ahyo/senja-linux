@@ -31,6 +31,9 @@ binary statis ±500 KB berisi:
 - **Menu bar** di atas: menu aplikasi, jam, status jaringan/baterai
 - **Dock** dengan efek perbesaran, tooltip, dan indikator aplikasi berjalan
 - **Pencarian** (Alt+Spasi): aplikasi, berkas, kalkulator, jalankan perintah
+- **Aplikasi** (F4 atau ikon kisi di dock): semua aplikasi terpasang dalam satu
+  layar, yaitu aplikasi Senja, aplikasi Flatpak, dan program terminal seperti
+  Python, Lua, vim, dan htop. Ketik untuk menyaring, Enter atau klik untuk membuka
 - **Pengalih jendela** Alt+Tab
 - **Compositor Wayland** (libwayland-server): aplikasi Wayland (GTK, Qt,
   Electron, Chromium, Firefox) tampil sebagai jendela Senja biasa, ikut dock,
@@ -192,7 +195,7 @@ spk install flatpak xwayland                          # Flatpak 1.18 + Flathub, 
 flatpak install flathub org.chromium.Chromium         # atau com.google.Chrome, dll.
 ```
 
-Setelah terpasang, aplikasi muncul di **Pencarian** (Alt+Spasi) dan di dock
+Setelah terpasang, aplikasi muncul di **Aplikasi** (F4), di **Pencarian** (Alt+Spasi), dan di dock
 saat berjalan. Dari terminal: `senja-app org.chromium.Chromium`, dan
 `senja-app --list` untuk daftar aplikasi terpasang.
 

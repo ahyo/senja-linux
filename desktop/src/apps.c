@@ -44,6 +44,7 @@ void draw_icon(Surface *s, int id, int x, int y, int size)
     case IC_MONITOR: top = HEX(0x34343C); bot = HEX(0x111115); break;
     case IC_SETTINGS: top = HEX(0xD1D1D6); bot = HEX(0x8A8A90); break;
     case IC_SEARCH: top = HEX(0xFFB86B); bot = HEX(0xF2557A); break;
+    case IC_APPS: top = HEX(0x6B7280); bot = HEX(0x2B303B); break;
     default: top = HEX(0xFF9A5C); bot = HEX(0x6A2C70); break;
     }
     fill_rrect_vgrad(s, x, y, size, size, (int)r, top, bot);
@@ -84,6 +85,15 @@ void draw_icon(Surface *s, int id, int x, int y, int size)
         }
         fill_circle(s, cx, cy, z * .25f, g);
         fill_circle(s, cx, cy, z * .11f, HEX(0xB4B4B9));
+        break;
+    }
+    case IC_APPS: {                 /* kisi 3x3 ubin aplikasi */
+        static const u32 c[9] = { 0xFF6B6B, 0xFFB84D, 0xFFE14D, 0x5AD27A, 0x4DB8FF, 0x7C6BFF,
+                                  0xC86BFF, 0xFF6BB5, 0xE8E8EE };
+        float t = z * .17f, g = z * .075f, o = (z - 3 * t - 2 * g) / 2;
+        for (int i = 0; i < 9; i++)
+            fill_rrect(s, x + (int)(o + (i % 3) * (t + g)), y + (int)(o + (i / 3) * (t + g)), (int)t, (int)t,
+                       MAX((int)(t * .3f), 1), HEX(c[i]));
         break;
     }
     case IC_SEARCH:

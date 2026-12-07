@@ -7,6 +7,7 @@ berjalan dari RAM, jadi sangat cepat.
 ## Pintasan global
 
   Alt+Spasi / Super+Spasi   Pencarian (aplikasi, berkas, kalkulator, perintah)
+  F4                        Aplikasi: semua aplikasi terpasang (ketik untuk menyaring)
   Super+Enter / Super+T     Terminal baru
   Super+E                   Jendela Berkas baru
   Alt+Tab / Super+Tab       Berpindah jendela
@@ -95,7 +96,7 @@ Butuh partisi SENJA_DATA (runtime Flatpak berukuran 1-2 GB).
   spk install flatpak xwayland
   flatpak install flathub org.chromium.Chromium   (atau com.google.Chrome)
 
-Aplikasi lalu muncul di Pencarian (Alt+Spasi). Dari terminal:
+Aplikasi lalu muncul di Aplikasi (F4) dan Pencarian (Alt+Spasi). Dari terminal:
   senja-app org.chromium.Chromium     jalankan aplikasi
   senja-app --list                    aplikasi Flatpak terpasang
 
