@@ -1,0 +1,209 @@
+#!/bin/sh
+# senja-update - perbarui sistem Senja tanpa memasang ulang.
+#
+#   senja-update            unduh versi terbaru; dipakai setelah Senja dimulai ulang
+#   senja-update check      hanya periksa apakah ada versi baru
+#   senja-update status     versi yang berjalan dan yang sudah disiapkan
+#   senja-update rollback   kembali ke versi sebelumnya
+#
+# Sistem Senja (kernel + initramfs) adalah satu berkas yang dimuat ke RAM; USB/ISO
+# tidak pernah ditulis. Versi baru disimpan di partisi SENJA_DATA (/mnt/data/system).
+# Saat boot, sistem dari USB/ISO menyala, lalu langsung berpindah (kexec) ke versi
+# baru itu. Bila versi baru dua kali gagal menyala, Senja kembali memakai sistem
+# bawaan USB/ISO. Berkas, paket spk dan aplikasi Flatpak tidak tersentuh.
+
+URL=${SENJA_UPDATE_URL:-$(cat /etc/senja/update-url 2>/dev/null || echo https://senja-linux.online/downloads/update)}
+PUBKEY=$(cat /etc/spk/senja.pub 2>/dev/null)
+SYS=/mnt/data/system
+MAXTRY=2
+. /etc/os-release
+RUN=${BUILD_ID:-0}
+
+B=$(printf '\033[1m'); G=$(printf '\033[32m'); Y=$(printf '\033[33m'); R=$(printf '\033[31m'); N=$(printf '\033[0m')
+[ -t 1 ] || { B= G= Y= R= N=; }
+die()  { echo "${R}senja-update:${N} $*" >&2; exit 1; }
+msg()  { echo "${B}::${N} $*"; }
+log()  { echo "$(date '+%F %T') $*" >> $SYS/log 2>/dev/null; echo "$*" >> /run/senja-update.log; }
+# unduh URL BERKAS (TLS tidak diperiksa wget BusyBox: keamanan dari tanda tangan + SHA-256)
+dl() {
+    local e; e=$(wget -q -O "$2" "$1" 2>&1); local rc=$?
+    [ $rc = 0 ] || echo "$e" | grep -v 'certificate validation' >&2
+    return $rc
+}
+cmdline_sys() { sed -n 's/.*senja\.sys=\([0-9]*\).*/\1/p' /proc/cmdline; }
+staged()  { cat $SYS/current 2>/dev/null; }
+pretty()  { case "$1" in base|'') echo "bawaan USB/ISO" ;; *) echo "build $1" ;; esac; }
+need_data() {
+    mountpoint -q /mnt/data 2>/dev/null && return
+    die "pembaruan butuh partisi SENJA_DATA untuk menyimpan versi baru.
+  Tanpa partisi itu: tulis ISO terbaru ke USB (berkas Anda di SENJA_DATA tetap aman),
+  atau ganti berkas ISO di folder Senja portable."
+}
+
+# manifest bertanda tangan -> $T/manifest; mengisi NEWVER NEWBUILD
+fetch_manifest() {
+    T=$(mktemp -d /tmp/senja-update.XXXXXX)
+    trap 'rm -rf "$T"' EXIT
+    dl "$URL/manifest" "$T/manifest" && dl "$URL/manifest.sig" "$T/manifest.sig" ||
+        die "gagal mengunduh info versi dari $URL (cek koneksi internet)"
+    spk-verify "$PUBKEY" "$T/manifest" "$T/manifest.sig" >/dev/null 2>&1 ||
+        die "tanda tangan info versi tidak valid - dibatalkan"
+    NEWVER=$(awk '$1 == "version" {print $2}' "$T/manifest")
+    NEWBUILD=$(awk '$1 == "build" {print $2}' "$T/manifest")
+    case "$NEWBUILD" in ''|*[!0-9]*) die "info versi rusak" ;; esac
+}
+
+# berkas KIND dari manifest -> TUJUAN, diperiksa ukuran + SHA-256
+get_file() {
+    set -- $(awk -v k="$1" '$1 == k {print $2, $3, $4}' "$T/manifest") "$2"
+    [ $# = 4 ] || die "info versi tidak memuat $1"
+    msg "mengunduh $1 ($(( $2 / 1048576 )) MB)"
+    dl "$URL/$1" "$4.part" || die "gagal mengunduh $1"
+    [ "$(wc -c < "$4.part")" = "$2" ] && echo "$3  $4.part" | sha256sum -c -s ||
+        { rm -f "$4.part"; die "$1 rusak (checksum tidak cocok) - dibatalkan"; }
+    mv "$4.part" "$4"
+}
+
+cmd_check() {
+    fetch_manifest
+    echo "Berjalan : Senja $VERSION_ID, build $RUN"
+    echo "Terbaru  : Senja $NEWVER, build $NEWBUILD"
+    if [ "$NEWBUILD" -le "$RUN" ]; then echo "${G}Sudah versi terbaru.${N}"
+    elif [ "$NEWBUILD" = "$(staged)" ]; then echo "${Y}Sudah diunduh: mulai ulang Senja untuk memakainya.${N}"
+    else echo "${Y}Ada versi baru: jalankan  senja-update${N}"; fi
+}
+
+cmd_install() {
+    [ "$(id -u)" = 0 ] || die "perlu root"
+    need_data
+    fetch_manifest
+    if [ "$NEWBUILD" -le "$RUN" ]; then echo "${G}Sudah versi terbaru${N} (Senja $VERSION_ID, build $RUN)."; return 0; fi
+    if [ "$NEWBUILD" = "$(staged)" ] && [ -f $SYS/$NEWBUILD/vmlinuz ]; then
+        rm -f $SYS/failed; echo 0 > $SYS/tries
+        echo "${Y}Versi build $NEWBUILD sudah siap. Mulai ulang Senja untuk memakainya.${N}"; return 0
+    fi
+    msg "versi baru: Senja $NEWVER, build $NEWBUILD (berjalan: build $RUN)"
+    D=$SYS/$NEWBUILD.new
+    rm -rf "$D"; mkdir -p "$D" || die "tidak bisa menulis ke $SYS"
+    trap 'rm -rf "$T" "$D"' EXIT                       # unduhan gagal: jangan tinggalkan sisa
+    need=$(awk '$1 == "kernel" {s += $3} END {print int(s / 1024) + 1024}' "$T/manifest")
+    # paket driver (GPU, audio, Wi-Fi) hanya bila sistem ini memakainya (ISO lengkap)
+    cur=$(cat /run/senja-drivers 2>/dev/null)
+    if [ -n "$cur" ] && [ -f "$cur" ]; then
+        dsha=$(awk '$1 == "drivers" {print $4}' "$T/manifest")
+        if [ -n "$dsha" ] && echo "$dsha  $cur" | sha256sum -c -s 2>/dev/null; then
+            # sama persis dengan yang sedang dipakai: salin bila berada di SENJA_DATA, selain itu
+            # versi baru memakai paket driver dari USB/ISO
+            case "$cur" in $SYS/*) ln "$cur" "$D/drivers.sqfs" 2>/dev/null || cp "$cur" "$D/drivers.sqfs" ;; esac
+        else
+            need=$(( need + $(awk '$1 == "drivers" {print int($3 / 1024)}' "$T/manifest") ))
+            getdrv=1
+        fi
+    fi
+    free=$(df -k /mnt/data | awk 'NR == 2 {print $4}')
+    [ "$free" -gt "$need" ] || { rm -rf "$D"; die "ruang SENJA_DATA kurang: butuh $((need / 1024)) MB"; }
+    get_file kernel "$D/vmlinuz"
+    [ -n "${getdrv:-}" ] && get_file drivers "$D/drivers.sqfs"
+    cp "$T/manifest" "$D/manifest"
+    rm -rf "$SYS/$NEWBUILD"; mv "$D" "$SYS/$NEWBUILD"
+    # yang sebelumnya disiapkan (atau sistem yang sedang berjalan) menjadi cadangan
+    old=$(staged)
+    if [ -n "$(cmdline_sys)" ]; then prev=$(cmdline_sys); else prev=base; fi
+    [ -n "$old" ] && [ "$old" != "$prev" ] && [ ! -f $SYS/failed ] && [ -f "$SYS/$old/vmlinuz" ] && prev=$old
+    echo "$prev" > $SYS/previous
+    echo "$NEWBUILD" > $SYS/current
+    echo 0 > $SYS/tries
+    rm -f $SYS/failed
+    # bersihkan versi lama selain yang aktif + cadangan
+    for d in $SYS/[0-9]*; do
+        n=${d##*/}
+        [ -d "$d" ] && [ "$n" != "$NEWBUILD" ] && [ "$n" != "$prev" ] && [ "$n" != "$(cmdline_sys)" ] && rm -rf "$d"
+    done
+    sync
+    log "disiapkan: build $NEWBUILD (cadangan: $prev)"
+    echo "${G}Senja $NEWVER (build $NEWBUILD) siap.${N} Mulai ulang Senja untuk memakainya."
+    echo "Bila ada masalah:  senja-update rollback"
+}
+
+cmd_status() {
+    s=$(cmdline_sys)
+    echo "Berjalan  : Senja $VERSION_ID, build $RUN ($([ -n "$s" ] && echo "pembaruan di SENJA_DATA" || echo "sistem bawaan USB/ISO"))"
+    mountpoint -q /mnt/data 2>/dev/null || { echo "SENJA_DATA: tidak ada (pembaruan tidak tersedia)"; return 0; }
+    c=$(staged)
+    echo "Disiapkan : $(pretty "$c")"
+    [ -f $SYS/previous ] && echo "Cadangan  : $(pretty "$(cat $SYS/previous)")"
+    [ -f $SYS/failed ] && echo "${R}Gagal     : build $(cat $SYS/failed) dua kali gagal menyala; dipakai sistem bawaan.${N}
+            Coba lagi: senja-update   atau kembali: senja-update rollback"
+    [ -s $SYS/log ] && { echo; echo "Riwayat:"; tail -5 $SYS/log | sed 's/^/  /'; }
+    return 0
+}
+
+cmd_rollback() {
+    [ "$(id -u)" = 0 ] || die "perlu root"
+    need_data
+    c=$(staged)
+    p=$(cat $SYS/previous 2>/dev/null)
+    [ -n "$p" ] || p=base
+    [ "$p" = base ] || [ -f "$SYS/$p/vmlinuz" ] || p=base
+    [ -n "$c" ] && [ "$c" != base ] || [ "$p" != base ] || die "tidak ada versi lain untuk dipilih (sudah memakai sistem bawaan)"
+    echo "$p" > $SYS/current
+    echo "$c" > $SYS/previous
+    echo 0 > $SYS/tries
+    rm -f $SYS/failed
+    sync
+    log "rollback: $(pretty "$c") -> $(pretty "$p")"
+    echo "Setelah mulai ulang, Senja memakai $(pretty "$p")."
+}
+
+# --- dipanggil /etc/init.d/rcS ------------------------------------------------
+# boot: sistem bawaan baru saja memasang SENJA_DATA. Bila ada versi lebih baru
+# yang disiapkan, pindah ke sana (tidak kembali bila berhasil).
+cmd_boot() {
+    [ -n "$(cmdline_sys)" ] && return 0                   # sudah berjalan dari pembaruan
+    c=$(staged)
+    case "$c" in ''|base|*[!0-9]*) return 0 ;; esac
+    [ "$c" -gt "$RUN" ] || return 0                       # USB/ISO sudah sebaru itu atau lebih baru
+    [ -f "$SYS/$c/vmlinuz" ] || { log "build $c: vmlinuz hilang"; return 0; }
+    t=$(cat $SYS/tries 2>/dev/null); t=${t:-0}
+    if [ "$t" -ge $MAXTRY ]; then
+        [ "$(cat $SYS/failed 2>/dev/null)" = "$c" ] || { echo "$c" > $SYS/failed; log "build $c gagal menyala $t kali: memakai sistem bawaan"; }
+        return 0
+    fi
+    echo $((t + 1)) > $SYS/tries
+    # baris perintah dari bootloader saja: bagian bawaan kernel ditambahkan kernel baru sendiri
+    args=$(tr -s ' \n' '  ' < /proc/cmdline)
+    builtin=$(cat /etc/senja/kernel-cmdline 2>/dev/null)
+    [ -n "$builtin" ] && args=${args#"$builtin"}
+    args=$(echo "$args" | sed 's/BOOT_IMAGE=[^ ]*//; s/senja\.sys=[^ ]*//; s/panic=[^ ]*//')
+    args=$(echo $args senja.sys=$c panic=10)
+    log "boot: pindah ke build $c (percobaan $((t + 1)))"
+    sync
+    if senja-kexec -l "$SYS/$c/vmlinuz" "$args" 2>> /run/senja-update.log; then
+        mount -o remount,ro /mnt/data 2>/dev/null       # tulis semua ke disk sebelum berpindah
+        senja-kexec -e 2>> /run/senja-update.log
+        mount -o remount,rw /mnt/data 2>/dev/null
+    fi
+    log "boot: kexec gagal, memakai sistem bawaan"
+    echo $t > $SYS/tries 2>/dev/null
+    return 0
+}
+
+# ok: boot selesai. Versi yang berjalan dari pembaruan terbukti menyala.
+cmd_ok() {
+    s=$(cmdline_sys)
+    [ -n "$s" ] && [ "$s" = "$(staged)" ] || return 0
+    [ "$(cat $SYS/tries 2>/dev/null)" = 0 ] || { echo 0 > $SYS/tries; log "build $s menyala dengan baik"; }
+    rm -f $SYS/failed
+}
+
+case "${1:-install}" in
+    install|upgrade) cmd_install ;;
+    check)           cmd_check ;;
+    status)          cmd_status ;;
+    rollback)        cmd_rollback ;;
+    boot)            cmd_boot ;;
+    ok)              cmd_ok ;;
+    menu)            ( cmd_install ); echo; printf 'Tekan Enter untuk menutup. '; read _ ;;   # dari menu Senja
+    -h|--help|help)  sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//' ;;
+    *)               die "perintah tidak dikenal: $1 (lihat: senja-update help)" ;;
+esac

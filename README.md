@@ -229,6 +229,37 @@ otomatis disimpan di sana setiap boot, begitu juga paket spk, aplikasi
 Flatpak (`/var/lib/flatpak`), dan folder aplikasi `/home/senja`. Paket portable
 Windows/Linux sudah membawa disk `senja-data.qcow2` untuk ini.
 
+## Memperbarui sistem (tanpa install ulang)
+
+Sistem Senja (kernel + initramfs) adalah satu berkas yang dimuat ke RAM, dan
+semua yang berubah ada di `SENJA_DATA`. Jadi memperbarui berarti mengganti
+berkas sistem itu saja; berkas, paket, dan aplikasi tetap ada.
+
+```
+senja-update            unduh versi terbaru (atau menu Senja > Perbarui Sistem)
+senja-update check      periksa apakah ada versi baru
+senja-update status     versi yang berjalan, yang disiapkan, dan riwayat
+senja-update rollback   kembali ke versi sebelumnya
+spk upgrade             perbarui paket spk
+flatpak update          perbarui aplikasi Flatpak
+```
+
+Cara kerjanya:
+
+- `senja-update` mengunduh kernel baru dan, bila perlu, paket driver
+  ke `SENJA_DATA/system/`.
+- Info versinya ditandatangani ed25519 dengan kunci yang sama dengan repo spk,
+  dan setiap berkas diperiksa SHA-256-nya.
+- Saat boot, sistem dari USB/ISO menyala, lalu langsung berpindah ke versi baru
+  dengan kexec (tanpa bootloader). USB/ISO tidak pernah ditulis.
+- Bila versi baru dua kali gagal menyala, Senja kembali ke sistem bawaan USB/ISO.
+
+Tanpa `SENJA_DATA`, tulis ISO baru ke USB atau ganti berkas ISO di folder
+Senja portable. Kexec tidak tersedia bila Secure Boot mengunci kernel.
+
+Untuk pengelola proyek: `build/package.sh` membuat `out/release/update/`
+(lewat `build/mkupdate.sh`), lalu `make publish-update` mengunggahnya.
+
 ## Batasan saat ini
 
 - Render masih di CPU (tanpa akselerasi 3D), tapi tampil lewat KMS + vsync.

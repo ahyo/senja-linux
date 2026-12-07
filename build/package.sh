@@ -59,6 +59,9 @@ cp "$DATAIMG" "$L/senja-data.qcow2"
 cp "$SRC/package/linux/start-senja.sh" "$SRC/package/linux/README.txt" "$L/"
 tar -C "$W/pkg-linux" -czf "$R/senja-linux-$V-portable-linux.tar.gz" "senja-linux-$V"
 
+# ---------------- pembaruan sistem (senja-update): kernel + paket driver + info versi bertanda tangan
+bash "$SRC/build/mkupdate.sh" "$R/update"
+
 # ---------------- source (kode Senja; kunci privat repo .keys/ TIDAK boleh ikut + tarball upstream yang dipakai)
 tar -C "$SRC" --exclude='./out' --exclude='./desktop/build' --exclude='./website' --exclude='./.git' --exclude='./.keys' --exclude='./.gitignore' \
     --transform "s,^\.,senja-linux-$V-src," -czf "$R/senja-linux-$V-src.tar.gz" .

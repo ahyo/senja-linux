@@ -118,6 +118,22 @@ Buat partisi (ext4 / FAT / exFAT) berlabel SENJA_DATA, misalnya:
 Saat boot, folder rumah (/root), paket spk, aplikasi Flatpak dan
 /home/senja otomatis disimpan di partisi itu. Versi portable sudah membawa disk senja-data.qcow2.
 
+## Memperbarui Senja (tanpa install ulang)
+
+Butuh partisi SENJA_DATA. Versi baru disimpan di sana; berkas, paket dan
+aplikasi tidak tersentuh, dan USB/ISO tidak pernah ditulis.
+
+  senja-update            unduh versi terbaru (atau menu Senja > Perbarui Sistem)
+  senja-update check      periksa apakah ada versi baru
+  senja-update status     versi yang berjalan dan riwayat pembaruan
+  senja-update rollback   kembali ke versi sebelumnya
+  spk upgrade             perbarui paket spk
+  flatpak update          perbarui aplikasi Flatpak
+
+Setelah mulai ulang, Senja menyala dari USB/ISO lalu langsung berpindah
+ke versi baru. Bila versi baru dua kali gagal menyala, Senja otomatis
+kembali ke sistem bawaan USB/ISO. Tanpa SENJA_DATA: tulis ISO baru ke USB.
+
 ## Hardware & kartu grafis
 
 ISO lengkap membawa paket driver (/senja/drivers.sqfs) berisi driver

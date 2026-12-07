@@ -33,7 +33,7 @@ static Window *hover_win;   /* jendela terakhir yang menerima gerak pointer (unt
 enum {
     ACT_NONE, ACT_ABOUT, ACT_SETTINGS, ACT_MONITOR, ACT_LOGOUT, ACT_REBOOT, ACT_POWEROFF,
     ACT_NEW_TERM, ACT_NEW_EDITOR, ACT_NEW_FILES, ACT_SPOTLIGHT, ACT_CLOSE_WIN, ACT_QUIT_APP,
-    ACT_MINIMIZE, ACT_ZOOM, ACT_HELP, ACT_LAUNCHPAD, ACT_WIN_BASE = 500
+    ACT_MINIMIZE, ACT_ZOOM, ACT_HELP, ACT_LAUNCHPAD, ACT_UPDATE, ACT_WIN_BASE = 500
 };
 
 /* ------------------------------------------------------------ util */
@@ -715,6 +715,7 @@ static void build_menus(void)
     menu_add(m, NULL, NULL, 0, MI_SEP);
     menu_add(m, "Pengaturan Sistem\xE2\x80\xA6", NULL, ACT_SETTINGS, 0);
     menu_add(m, "Monitor Aktivitas", NULL, ACT_MONITOR, 0);
+    menu_add(m, "Perbarui Sistem\xE2\x80\xA6", NULL, ACT_UPDATE, 0);
     menu_add(m, NULL, NULL, 0, MI_SEP);
     menu_add(m, "Keluar ke Konsol", NULL, ACT_LOGOUT, 0);
     menu_add(m, "Mulai Ulang", NULL, ACT_REBOOT, 0);
@@ -1733,6 +1734,7 @@ static void do_action(int act)
     case ACT_MONITOR: app_activate(&APP_MONITOR); break;
     case ACT_SPOTLIGHT: wm_spotlight(); break;
     case ACT_LAUNCHPAD: wm_launchpad(); break;
+    case ACT_UPDATE: terminal_open(getenv("HOME"), "senja-update menu"); break;
     case ACT_NEW_TERM: terminal_open(getenv("HOME"), NULL); break;
     case ACT_NEW_EDITOR: editor_open(NULL); break;
     case ACT_NEW_FILES: files_open(getenv("HOME")); break;

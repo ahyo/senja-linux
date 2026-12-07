@@ -9,6 +9,7 @@
 #   make pkg P="git vim"   bangun paket tertentu (+ dependensinya) -> out/packages/
 #   make packages   bangun semua paket di ports/
 #   make publish-packages  unggah repo paket ke server
+#   make publish-update    unggah pembaruan sistem (senja-update) ke server
 #   make shell      masuk ke container build
 #   make clean      hapus hasil build (cache unduhan tetap disimpan)
 
@@ -18,7 +19,7 @@ DOCKER  ?= docker
 RUNARGS := --rm --platform linux/amd64 -v $(CURDIR):/src -v $(VOLUME):/work
 ISO      = $(firstword $(wildcard out/senja-*-x86_64.iso))
 
-.PHONY: all image iso desktop drivers toolchain pkg packages publish-packages shell run run-uefi clean distclean
+.PHONY: all image iso desktop drivers toolchain pkg packages publish-packages publish-update shell run run-uefi clean distclean
 
 all: iso
 
@@ -49,6 +50,14 @@ publish-packages:   # paket dulu, INDEX terakhir, berkas lama dihapus paling akh
 	rsync -az -e ssh --exclude 'INDEX*' out/packages/ $(PKG_DEST)
 	rsync -az -e ssh out/packages/INDEX out/packages/INDEX.sig $(PKG_DEST)
 	rsync -az --delete -e ssh out/packages/ $(PKG_DEST)
+
+UPD_DEST ?= bee.project:/var/www/senja-linux.online/downloads/update/
+publish-update:     # senja-update: berkas dulu, manifest terakhir, versi lama dihapus paling akhir
+	test -f out/release/update/manifest.sig
+	ssh bee.project mkdir -p /var/www/senja-linux.online/downloads/update
+	rsync -az -e ssh --exclude 'manifest*' out/release/update/ $(UPD_DEST)
+	rsync -az -e ssh out/release/update/manifest out/release/update/manifest.sig $(UPD_DEST)
+	rsync -az --delete -e ssh out/release/update/ $(UPD_DEST)
 
 stage-%: image
 	$(DOCKER) run $(RUNARGS) $(IMAGE) bash /src/build/build.sh $*

@@ -243,7 +243,9 @@ stage_tools() {
     strip "$t/spk-verify"
     "$MUSLCC" -static -Os -Wall -o "$t/senja-audio" "$SRC/tools/senja-audio.c" -lm
     strip "$t/senja-audio"
-    ls -la "$t/spk-verify" "$t/senja-audio"
+    "$MUSLCC" -static -Os -Wall -o "$t/senja-kexec" "$SRC/tools/senja-kexec.c"
+    strip "$t/senja-kexec"
+    ls -la "$t/spk-verify" "$t/senja-audio" "$t/senja-kexec"
 }
 
 # --------------------------------------------------------------------------
@@ -376,15 +378,20 @@ stage_rootfs() {
 NAME="$DISTRO_NAME"
 ID=$DISTRO_ID
 VERSION_ID=$DISTRO_VERSION
+BUILD_ID=$(date -u +%Y%m%d%H%M)
 PRETTY_NAME="$DISTRO_NAME $DISTRO_VERSION"
 HOME_URL="https://senja-linux.online"
 EOF
     echo "$DISTRO_NAME $DISTRO_VERSION \\n \\l" > etc/issue
+    # baris perintah bawaan kernel: senja-update tidak meneruskannya dua kali saat kexec
+    mkdir -p etc/senja
+    sed -n 's/^CONFIG_CMDLINE="\(.*\)"$/\1/p' "$SRC/config/kernel.fragment" > etc/senja/kernel-cmdline
 
     # desktop + font
     install -Dm755 "$W/sde/sde" usr/bin/sde
     install -Dm755 "$W/tools/spk-verify" usr/bin/spk-verify
     install -Dm755 "$W/tools/senja-audio" usr/bin/senja-audio
+    install -Dm755 "$W/tools/senja-kexec" usr/sbin/senja-kexec
     [ -s etc/spk/senja.pub ] || { echo "rootfs/etc/spk/senja.pub kosong: jalankan 'ports.sh keygen'" >&2; exit 1; }
     mkdir -p usr/share/fonts/senja
     cp "$W"/fonts/*.ttf usr/share/fonts/senja/

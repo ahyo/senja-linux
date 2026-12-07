@@ -348,3 +348,7 @@ CONFIG_FUSE_FS=y
 CONFIG_TMPFS_XATTR=y
 CONFIG_TMPFS_POSIX_ACL=y
 CONFIG_EXT4_FS_POSIX_ACL=y
+
+# senja-update: berpindah ke kernel baru di SENJA_DATA tanpa bootloader (kexec)
+CONFIG_KEXEC_FILE=y
+CONFIG_KEXEC_CORE=y

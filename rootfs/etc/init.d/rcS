@@ -31,22 +31,35 @@ mdev -s 2>/dev/null
 # belum punya driver (Intel/AMD/NVIDIA). Tanpa paket: tetap jalan dengan
 # framebuffer firmware.
 mkdir -p /mnt/media /mnt/drivers
-find_drivers() {
+find_media() {
     for d in /dev/sr[0-9] /dev/sd[a-z] /dev/vd[a-z] /dev/nvme[0-9]n[0-9] /dev/mmcblk[0-9]; do
         [ -b "$d" ] || continue
         mount -t iso9660 -o ro "$d" /mnt/media 2>/dev/null || continue
         if [ -f /mnt/media/boot/vmlinuz ]; then
             media=$d
-            [ -f /mnt/media/senja/drivers.sqfs ] &&
-                mount -t squashfs -o ro,loop /mnt/media/senja/drivers.sqfs /mnt/drivers 2>/dev/null &&
-                return 0
+            [ -f /mnt/media/senja/drivers.sqfs ] && return 0
         fi
         umount /mnt/media
     done
     return 1
 }
+
+# penyimpanan persisten: partisi berlabel SENJA_DATA dipasang sebagai /root
+mount_data() {
+    mountpoint -q /mnt/data && return 0
+    data=$(findfs LABEL=SENJA_DATA 2>/dev/null)
+    [ -n "$data" ] || return 1
+    mkdir -p /mnt/data
+    mount "$data" /mnt/data 2>/dev/null || return 1
+    # senja-update: ada versi sistem lebih baru di SENJA_DATA? pindah ke sana (kexec)
+    [ "${1:-}" = boot ] && /usr/bin/senja-update boot
+    mkdir -p /mnt/data/home
+    [ -f /mnt/data/home/.profile ] || cp -a /root/. /mnt/data/home/
+    mount --bind /mnt/data/home /root
+}
+
 media= ; i=0
-while ! find_drivers; do
+while ! find_media; do
     # media Senja tanpa paket driver (ISO mini) atau mesin virtual: tak perlu menunggu
     [ -n "$media" ] && break
     grep -q '^flags.* hypervisor' /proc/cpuinfo && break
@@ -54,8 +67,21 @@ while ! find_drivers; do
     i=$((i + 1)); [ $i -gt 16 ] && break
     sleep 0.5
 done
+mount_data boot
+
+# paket driver: dari pembaruan sistem di SENJA_DATA (senja-update) atau dari media boot;
+# modulnya harus dibuat untuk kernel yang sedang berjalan
+drv= ; drvbad=
+sys=$(sed -n 's/.*senja\.sys=\([0-9]*\).*/\1/p' /proc/cmdline)
+[ -n "$sys" ] && [ -f "/mnt/data/system/$sys/drivers.sqfs" ] && drv=/mnt/data/system/$sys/drivers.sqfs
+[ -z "$drv" ] && [ -f /mnt/media/senja/drivers.sqfs ] && drv=/mnt/media/senja/drivers.sqfs
+if [ -n "$drv" ] && mount -t squashfs -o ro,loop "$drv" /mnt/drivers 2>/dev/null; then
+    if [ -d "/mnt/drivers/modules/$(uname -r)" ]; then echo "$drv" > /run/senja-drivers
+    else umount /mnt/drivers; drvbad=1; fi
+fi
 {
     echo "media: ${media:-tidak ditemukan}"
+    [ -n "$sys" ] && echo "sistem: pembaruan build $sys dari SENJA_DATA"
     if mountpoint -q /mnt/drivers; then
         echo "paket driver: terpasang"
         for b in /mnt/drivers/bin/*; do [ -e "$b" ] && ln -sf "$b" /usr/sbin/; done   # wpa_supplicant, iw
@@ -66,20 +92,12 @@ done
                 echo "driver: ${dev##*/} -> $(basename "$(readlink "$dev/driver")")"
         done
     else
-        echo "paket driver: tidak ada"
+        echo "paket driver: tidak ada${drvbad:+ (paket di $drv untuk kernel lain, bukan $(uname -r))}"
     fi
 } > /run/senja-hw.log 2>&1
 
-# penyimpanan persisten: partisi berlabel SENJA_DATA dipasang sebagai /root
-data=$(findfs LABEL=SENJA_DATA 2>/dev/null)
-if [ -n "$data" ]; then
-    mkdir -p /mnt/data
-    if mount "$data" /mnt/data 2>/dev/null; then
-        mkdir -p /mnt/data/home
-        [ -f /mnt/data/home/.profile ] || cp -a /root/. /mnt/data/home/
-        mount --bind /mnt/data/home /root
-    fi
-fi
+# SENJA_DATA di pengendali disk yang butuh driver dari paket: coba lagi setelah driver dimuat
+mount_data
 
 # user "senja" menjalankan aplikasi Flatpak (Chrome & Electron menolak berjalan sebagai root).
 # Rumahnya dan aplikasi Flatpak ikut tersimpan di SENJA_DATA bila ada.
@@ -130,6 +148,9 @@ for n in /sys/class/net/*; do
 done
 
 [ -e /dev/fb0 ] && /usr/bin/sde --splash 80 2>/dev/null
+
+# boot sampai di sini: versi sistem dari senja-update terbukti menyala
+mountpoint -q /mnt/data && /usr/bin/senja-update ok
 
 # shell debug lewat serial bila diminta (console=ttyS0)
 if grep -q 'console=ttyS0' /proc/cmdline && [ -c /dev/ttyS0 ]; then
