@@ -284,11 +284,11 @@ footer .wrap{display:flex;gap:24px;justify-content:space-between;flex-wrap:wrap}
       Source code: <a href="https://github.com/ahyo/senja-linux">github.com/ahyo/senja-linux</a> or <a href="downloads/senja-linux-0.1-src.tar.gz">senja-linux-0.1-src.tar.gz</a> (build scripts, configs, desktop) ·
       unmodified upstream sources: <a href="downloads/upstream/">downloads/upstream/</a> ·
       <a href="downloads/SHA256SUMS">SHA256SUMS</a>
-      <pre>019f346be19f38f5cf1acb4d10741d5f84de839d633add7347767ff59efa083b  senja-linux-0.1-x86_64-mini.iso
-4cb7c05007be4fb9aec3e08c91dd3ac8d8c76725ce639e992bad29b0e226332d  senja-linux-0.1-x86_64.iso
-a65c842612405e5ad43ca96a18a1cf2b47267b4077be04eacc097ecdaad20139  senja-linux-0.1-windows-x64.zip
-44c0c5f052ba90295e3f0109eb2cca59640df1fc95ae99fbc2e7ddd1337ecddd  senja-linux-0.1-portable-linux.tar.gz
-e3b72151b10c51fc59b777b8af8f83513390293a248d8c69c1efc9418eac4193  senja-linux-0.1-src.tar.gz</pre>
+      <pre>9780dfa07a246e71f48d1a5d2573189cc17b583caa60df4e7d2fd6830bb803df  senja-linux-0.1-x86_64-mini.iso
+aff84c17724ee34cabbd622fad81f30c883d0b37b00e1cac091871deaf1ae3e0  senja-linux-0.1-x86_64.iso
+6c347a4d178e960883b4e3ba74e0b5a4e43255e84effe98b246db4b9e8cf14cb  senja-linux-0.1-windows-x64.zip
+ca0e0b23e19d7e8ee7220b815675bab8301e536d0a47d8a85fe8dd8c210e7168  senja-linux-0.1-portable-linux.tar.gz
+5a81a21243b1da2dda54328ce834fa317952558bcfcb9a989f845d1658b7ef59  senja-linux-0.1-src.tar.gz</pre>
     </div>
   </div>
 </section>
@@ -317,6 +317,7 @@ e3b72151b10c51fc59b777b8af8f83513390293a248d8c69c1efc9418eac4193  senja-linux-0.
 <pre class="term"><span class="c"># Linux / macOS. Use the full ISO. This erases the stick!</span>
 <span class="p">$</span> sudo dd if=senja-linux-0.1-x86_64.iso of=/dev/sdX bs=4M conv=fsync</pre>
         <p class="muted" style="margin-top:12px">On Windows, use <a href="https://rufus.ie">Rufus</a> in "DD image" mode or <a href="https://etcher.balena.io">balenaEtcher</a>. Turn off Secure Boot, because the image is not signed. If the screen stays black after the logo, type <code>safe</code> at the <code>boot:</code> prompt.</p>
+        <p class="muted">To start without the USB stick, run <code>senja-install</code> in Senja, or choose "Pasang ke Disk…" in the Senja menu. It erases the disk you pick and installs Senja there. The installed disk starts through UEFI.</p>
       </div>
       <div class="card">
         <h3>Your own VM</h3>
@@ -384,6 +385,17 @@ e3b72151b10c51fc59b777b8af8f83513390293a248d8c69c1efc9418eac4193  senja-linux-0.
       <p>How Senja has grown, newest first. Every step is a commit on <a href="https://github.com/ahyo/senja-linux">GitHub</a>, so you can see exactly what changed.</p>
     </div>
     <ol class="tl">
+      <li>
+        <div class="when">7 December 2026</div>
+        <h3>Install Senja on a PC's own disk</h3>
+        <ul>
+          <li>New command <code>senja-install</code>, also in the Senja menu as "Pasang ke Disk…". It sets up a disk so the PC starts Senja without the USB stick.</li>
+          <li>The disk gets two partitions: a 512 MB UEFI boot partition with the Senja system and drivers, and an ext4 <code>SENJA_DATA</code> partition with the rest of the space. Your current files, packages and apps can be copied over.</li>
+          <li>To avoid accidents, the installer only goes ahead after you type the disk's name, and it refuses the USB stick Senja is running from and any disk that is in use.</li>
+          <li>The data partition is now checked with <code>e2fsck</code> at every boot, so a power cut does not leave errors behind. Upgrades keep working through <code>senja-update</code>.</li>
+        </ul>
+        <a class="src" href="https://github.com/ahyo/senja-linux/commit/110fda2">commit 110fda2</a>
+      </li>
       <li>
         <div class="when">7 December 2026</div>
         <h3>Upgrades without reinstalling</h3>
