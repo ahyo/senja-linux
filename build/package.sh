@@ -9,6 +9,8 @@ FULL=$OUT/senja-$V-x86_64.iso          # + driver GPU & firmware (PC/laptop)
 ISO=$OUT/senja-$V-x86_64-mini.iso      # tanpa paket driver: untuk VM & paket portable
 cp "$FULL" "$R/senja-linux-$V-x86_64.iso"
 cp "$ISO" "$R/senja-linux-$V-x86_64-mini.iso"
+DEV=$OUT/senja-$V-x86_64-dev.iso          # + paket programmer bawaan (git, node, python, WordCraft, ...)
+[ -f "$DEV" ] && cp "$DEV" "$R/senja-linux-$V-x86_64-dev.iso"
 
 # ---------------- disk data persisten untuk paket portable (ext4 berlabel SENJA_DATA,
 # qcow2 jarang: tumbuh sesuai isi, maksimum 16 GB). File, proyek & paket spk tersimpan di sini.
@@ -63,7 +65,7 @@ tar -C "$W/pkg-linux" -czf "$R/senja-linux-$V-portable-linux.tar.gz" "senja-linu
 bash "$SRC/build/mkupdate.sh" "$R/update"
 
 # ---------------- source (kode Senja; kunci privat repo .keys/ TIDAK boleh ikut + tarball upstream yang dipakai)
-tar -C "$SRC" --exclude='./out' --exclude='./desktop/build' --exclude='./website' --exclude='./.git' --exclude='./.keys' --exclude='./.gitignore' \
+tar -C "$SRC" --exclude='./out' --exclude='./desktop/build' --exclude='./website' --exclude='./.git' --exclude='./.keys' --exclude='./tools-rs/target' --exclude='./.gitignore' \
     --transform "s,^\.,senja-linux-$V-src," -czf "$R/senja-linux-$V-src.tar.gz" .
 mkdir -p "$R/upstream"
 for f in "$LINUX_URL" "$MUSL_URL" "$BUSYBOX_URL" "$SYSLINUX_URL" "$MAKE_URL" "$LUA_URL" "$MICROPY_URL" \
@@ -72,6 +74,17 @@ for f in "$LINUX_URL" "$MUSL_URL" "$BUSYBOX_URL" "$SYSLINUX_URL" "$MAKE_URL" "$L
 done
 cp "$W/dl/tcc-$TCC_COMMIT.tar.gz" "$R/upstream/"
 cp "$W/dl/tweetnacl.c" "$W/dl/tweetnacl.h" "$R/upstream/"
+# ISO dev membawa paket dari ports/: source upstream tiap paket ikut (lisensi GPL dll.)
+if [ -f "$DEV" ] && [ -f "$OUT/dev-pkgs.list" ]; then
+    mkdir -p "$R/upstream/ports"
+    while read -r n _; do
+        ( url= srcfile=; . "$SRC/ports/$n/build" 2>/dev/null
+          [ "$n" = gcc-libs ] && url=$GCC_URL         # libstdc++/libgcc dari toolchain GCC
+          [ -n "$url" ] || exit 0
+          f=$W/dl/${srcfile:-$(basename "${url%%\?*}")}
+          [ -f "$f" ] && cp "$f" "$R/upstream/ports/" || echo "source tidak ada untuk $n: $f" >&2 )
+    done < "$OUT/dev-pkgs.list"
+fi
 
-(cd "$R" && sha256sum *.iso *.zip *.tar.gz > SHA256SUMS && cd upstream && sha256sum * > SHA256SUMS)
+(cd "$R" && sha256sum *.iso *.zip *.tar.gz > SHA256SUMS && cd upstream && find . -type f ! -name SHA256SUMS | sort | xargs sha256sum > SHA256SUMS)
 ls -la "$R" "$R/upstream"

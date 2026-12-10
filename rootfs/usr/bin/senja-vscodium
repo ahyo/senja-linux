@@ -1,0 +1,49 @@
+#!/bin/sh
+# senja-vscodium - pasang / jalankan VSCodium (VS Code versi sumber terbuka, MIT) lewat Flatpak.
+#
+#   senja-vscodium            jalankan (tawarkan pemasangan bila belum ada)
+#   senja-vscodium install    pasang dari Flathub (butuh internet + SENJA_DATA)
+#   senja-vscodium remove     hapus
+#
+# VSCodium dibuat dari source VS Code tanpa telemetri dan lisensi Microsoft; ekstensinya
+# dari open-vsx.org. Program dan runtime-nya diunduh dari Flathub hanya bila Anda setuju.
+APP=com.vscodium.codium
+B=$(printf '\033[1m'); G=$(printf '\033[32m'); R=$(printf '\033[31m'); N=$(printf '\033[0m')
+[ -t 1 ] || { B=''; G=''; R=''; N=''; }
+die() { echo "${R}senja-vscodium:${N} $*" >&2; exit 1; }
+msg() { echo "${B}::${N} $*"; }
+
+installed() { command -v flatpak >/dev/null && flatpak info "$APP" >/dev/null 2>&1; }
+
+cmd_install() {
+    installed && { echo "VSCodium sudah terpasang."; return 0; }
+    [ "$(id -u)" = 0 ] || die "perlu root"
+    mountpoint -q /mnt/data 2>/dev/null ||
+        die "butuh partisi SENJA_DATA (VSCodium + runtime-nya sekitar 4 GB, tidak muat di RAM)"
+    free=$(df -m /mnt/data | awk 'NR == 2 { print $4 }')
+    [ "${free:-0}" -ge 4500 ] || die "ruang SENJA_DATA kurang (sisa ${free:-?} MB, perlu sekitar 4,5 GB)"
+    if ! command -v flatpak >/dev/null || ! command -v Xwayland >/dev/null; then
+        msg "memasang flatpak dan xwayland (spk)"
+        spk update && yes | spk install flatpak xwayland || die "gagal memasang flatpak"
+    fi
+    flatpak remote-add --if-not-exists flathub /etc/flatpak/remotes.d/flathub.flatpakrepo 2>/dev/null
+    msg "mengunduh VSCodium dari Flathub (sekitar 4 GB di disk termasuk runtime, bisa belasan menit)"
+    flatpak install -y --noninteractive flathub "$APP" || die "gagal memasang VSCodium; jalankan lagi untuk melanjutkan"
+    echo "${G}VSCodium terpasang.${N} Buka dari Aplikasi (F4) atau dengan: senja-vscodium"
+}
+
+cmd_run() {
+    if ! installed; then
+        echo "VSCodium belum terpasang. Program ini diunduh dari Flathub (sekitar 4 GB ruang disk)."
+        printf 'Pasang sekarang? [y/N] '; read -r a
+        case "$a" in y|Y|ya|Ya) cmd_install || exit 1 ;; *) exit 0 ;; esac
+    fi
+    exec senja-app "$APP" "$@"
+}
+
+case "${1:-}" in
+    install) cmd_install ;;
+    remove)  flatpak uninstall -y "$APP" ;;
+    -h|--help|help) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//' ;;
+    *) cmd_run "$@" ;;
+esac

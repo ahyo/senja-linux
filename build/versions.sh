@@ -112,3 +112,26 @@ GPERF_SHA256=fd87e0aba7e43ae054837afd6cd4db03a3f2693deb3619085e6ed9d8d9604ad8
 PYPARSING_VER=3.3.3
 PYPARSING_URL=https://files.pythonhosted.org/packages/e4/11/b213bebff182584360cb8d17c72c1677fec5c5c228de439e63bcf8ab1c8f/pyparsing-$PYPARSING_VER.tar.gz
 PYPARSING_SHA256=928ae7e20211f3b6f3915a72f06a0cfd29ab9d24279dd6346b6b1a7146397d36
+# modul Python host untuk membangun Mesa (python murni dari sdist; tidak ikut ke sistem)
+MAKO_URL=https://files.pythonhosted.org/packages/5a/09/e07c4b5579a79f4b16f8d4f29f6c54514ac787c4ad506b8c4f28a0e6b0bf/mako-1.4.3.tar.gz
+MAKO_SHA256=cd6537fe88d5fec315c55c2f8529bc4ce7a9a352ad7db3eeaa6a66e2dd4ec37a
+MARKUPSAFE_URL=https://files.pythonhosted.org/packages/38/9b/e422a865e1d5d57d0e509b4e0bf1c1a70a7f6382c29a5aa428df994c8bc8/markupsafe-3.0.4.tar.gz
+MARKUPSAFE_SHA256=2e9ad7dd851bf45fab9f75cbff4cb493fee9979e8d8c7c9c3ee119022518edd6
+PYYAML_URL=https://files.pythonhosted.org/packages/76/b8/c0b780928e2fb1c87e9e375818c6f121da2398b071012d1747be300b83f4/pyyaml-6.0.4.tar.gz
+PYYAML_SHA256=e24bf71af8a432d7808fabff134d38dfe16d3cbb41f2873bb4b1e42422de0a1a
+PACKAGING_URL=https://files.pythonhosted.org/packages/c3/75/ffb1dc0ed12352139fb4ca0e3fde4325a23e3d0f3f40efe89717bc4f557b/packaging-26.4.tar.gz
+PACKAGING_SHA256=c4b671c41ddb9bf26e543c37723610d28fb6bf7affc4da17cf048d419d2c062a
+
+# Rust (rustc + cargo dari rilis resmi, tanda tangan GPG Rust diperiksa saat dipatok) - tool host
+# untuk port Rust (WordCraft, GridCraft) dan alat Senja yang ditulis ulang ke Rust
+RUST_VER=1.100.1
+RUST_URL=https://static.rust-lang.org/dist/rust-$RUST_VER-x86_64-unknown-linux-gnu.tar.xz
+RUST_SHA256=cf0d1dc00dbccc0bc63ec0bdb3da8bafe3e969cb3fbfa36dc5e6205467a50fea
+RUST_STD_MUSL_URL=https://static.rust-lang.org/dist/rust-std-$RUST_VER-x86_64-unknown-linux-musl.tar.xz
+RUST_STD_MUSL_SHA256=077a34ee391534782ff4b33e7d47f9517f694b92ae7c60e2a8526cce043da8ad
+
+# ISO edisi dev: paket programmer yang langsung terpasang (dependensinya ikut otomatis)
+DEV_PKGS="git curl nodejs python vim nano tmux htop llama-cpp wordcraft gridcraft wordcraft-cli flatpak xwayland"
+
+# alat sistem yang sudah ditulis ulang dalam Rust (tools-rs/) dan menggantikan versi C-nya
+TOOLS_RS="senja-mkgpt senja-kexec senja-efiboot"

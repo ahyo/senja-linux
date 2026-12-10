@@ -3,3 +3,4 @@ desktop/build/
 .keys/
 .DS_Store
 __pycache__/
+tools-rs/target/

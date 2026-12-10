@@ -248,6 +248,14 @@ stage_tools() {
     "$MUSLCC" -static -Os -Wall -o "$t/senja-mkgpt" "$SRC/tools/senja-mkgpt.c"
     "$MUSLCC" -static -Os -Wall -o "$t/senja-efiboot" "$SRC/tools/senja-efiboot.c"
     strip "$t/senja-kexec" "$t/senja-mkgpt" "$t/senja-efiboot"
+    # versi Rust (tools-rs) menggantikan versi C yang setara; versi C tetap ada di $t/c untuk pembanding
+    log "tools-rs"
+    . "$SRC/build/rust.sh"
+    local rs; rs=$(rust_static "$MUSLCC" "$SRC/tools-rs" "$W/tools-rs" $TOOLS_RS)
+    mkdir -p "$t/c"
+    for p in $TOOLS_RS; do
+        mv "$t/$p" "$t/c/$p"; cp "$rs/$p" "$t/$p"
+    done
     ls -la "$t/spk-verify" "$t/senja-audio" "$t/senja-kexec" "$t/senja-mkgpt" "$t/senja-efiboot"
     stage_e2fs
 }
@@ -520,6 +528,29 @@ stage_drivers() {
 }
 
 # --------------------------------------------------------------------------
+# bundle_pkgs DIR: paket DEV_PKGS + dependensinya dari repo lokal ke DIR, dengan LIST untuk spk
+bundle_pkgs() {
+    local R=$W/repo/x86_64 D=$1 todo= seen= p
+    rm -rf "$D"; mkdir -p "$D"
+    field() { awk -v p="$1" -v f="$2" 'BEGIN { RS = ""; FS = "\n" } { for (i = 1; i <= NF; i++) if ($i == "P:" p) for (j = 1; j <= NF; j++) if (substr($j, 1, 2) == f ":") print substr($j, 3) }' "$R/INDEX"; }
+    visit() {
+        case " $seen " in *" $1 "*) return ;; esac
+        seen="$seen $1"
+        [ -n "$(field "$1" P)" ] || { echo "paket dev tidak ada di repo: $1" >&2; return 1; }
+        local d; for d in $(field "$1" D); do visit "$d" || return 1; done
+        todo="$todo $1"
+    }
+    for p in $DEV_PKGS; do visit "$p" || return 1; done
+    : > "$D/LIST"
+    for p in $todo; do
+        local f; f=$(field "$p" F)
+        cp "$R/$f" "$D/$f"
+        echo "$p $(field "$p" V) $f $(field "$p" D)" >> "$D/LIST"
+    done
+    cp "$D/LIST" "$OUT/dev-pkgs.list"            # package.sh: source paket-paket ini ikut dirilis
+    echo "ISO dev: $(echo $todo | wc -w) paket, $(du -sh "$D" | cut -f1)"
+}
+
 stage_iso() {
     log "Membuat ISO hybrid (BIOS + UEFI)"
     local s=$W/src/syslinux
@@ -551,6 +582,11 @@ stage_iso() {
     if [ -f "$W/drivers.sqfs" ]; then
         mkdir -p "$I/senja"; cp "$W/drivers.sqfs" "$I/senja/drivers.sqfs"
         mkiso "$OUT/senja-$DISTRO_VERSION-x86_64.iso"
+        # dev: + paket programmer bawaan (file .spk yang sama dengan repo yang ditandatangani)
+        if [ -f "$W/repo/x86_64/INDEX" ]; then
+            bundle_pkgs "$I/senja/pkgs" && mkiso "$OUT/senja-$DISTRO_VERSION-x86_64-dev.iso"
+            rm -rf "$I/senja/pkgs"
+        fi
     fi
     cp "$W/vmlinuz" "$OUT/vmlinuz"
     ls -la "$OUT"

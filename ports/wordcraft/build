@@ -1,0 +1,31 @@
+name=wordcraft version=0.21.0
+release=2
+desc="WordCraft: pengolah kata (docx/odt/pdf), sumber terbuka, ditulis dalam Rust"
+license=Apache-2.0
+url=https://github.com/storytold/wordcraft/archive/refs/tags/v$version.tar.gz
+srcfile=wordcraft-$version.tar.gz
+sha256=6d7a035b9cee94366cb95ff28b22de73c1cd53304bbfa6a3d65da93f8d378ec8
+deps="gcc-libs mesa libxkbcommon wayland fonts-office"
+nosysroot=1
+# Dibangun dari source (Cargo.lock dipatuhi). Jendela digambar wgpu lewat OpenGL ES (Mesa);
+# biner dinamis terhadap musl Senja agar bisa memuat libwayland/libEGL/libxkbcommon.
+build() {
+    CARGO_PROFILE_RELEASE_STRIP=symbols cargo_build wordcraft
+    install -Dm755 "target/x86_64-unknown-linux-musl/release/wordcraft" "$PKG/usr/lib/wordcraft/wordcraft"
+    install -d "$PKG/usr/bin"
+    cat > "$PKG/usr/bin/wordcraft" <<'SH'
+#!/bin/sh
+# belum ada Vulkan di Senja: pakai backend OpenGL (Mesa) kecuali diminta lain.
+# Validasi indirect-call wgpu butuh compute shader, yang tidak ada di GLES softpipe.
+export WGPU_BACKEND=${WGPU_BACKEND:-gl}
+export WGPU_VALIDATION_INDIRECT_CALL=${WGPU_VALIDATION_INDIRECT_CALL:-0}
+exec /usr/lib/wordcraft/wordcraft "$@"
+SH
+    chmod 755 "$PKG/usr/bin/wordcraft"
+    install -Dm644 packaging/linux/ai.storyteller.wordcraft.desktop "$PKG/usr/share/applications/ai.storyteller.wordcraft.desktop"
+    for s in 256x256 512x512; do
+        install -Dm644 assets/app-icon/hicolor/$s/apps/ai.storyteller.wordcraft.png \
+            "$PKG/usr/share/icons/hicolor/$s/apps/ai.storyteller.wordcraft.png"
+    done
+    install -Dm644 LICENSE* -t "$PKG/usr/share/licenses/wordcraft/" 2>/dev/null || true
+}

@@ -114,12 +114,25 @@ build_one() {
     for d in $(recipe_var "$n" makedeps) $(recipe_var "$n" deps); do build_one "$d"; done
 
     (   set -euo pipefail
-        name= version= release=1 desc= license= url= sha256= srcfile= deps= makedeps= nostrip= nosysroot=
+        name= version= release=1 desc= license= url= sha256= srcfile= deps= makedeps= nostrip= nosysroot= hostbuild_standalone=
         . "$PORTS/$n/build"
         local spk="$REPO/$name-$version-$release.spk"
         local stamp="$W/.stamps/port-$name-$version-$release"
+        local mark="$TCSYS/.spk/$name-$version-$release"
         if [ -f "$spk" ] && [ -f "$stamp" ] && [ ! "$PORTS/$n/build" -nt "$stamp" ]; then
-            echo "  $name $version-$release: sudah ada"; exit 0
+            # paket dari repo (mis. volume kerja baru): header + library tetap harus ada di sysroot
+            if [ -z "$nosysroot" ] && [ ! -f "$mark" ]; then
+                local x; x=$(mktemp -d)
+                unsquashfs -q -n -d "$x/p" "$spk" >/dev/null && rm -rf "$x/p/.spk" && cp -a "$x/p/." "$TCSYS/"
+                rm -rf "$x"; mkdir -p "$TCSYS/.spk"; touch "$mark"
+                echo "  $name $version-$release: sudah ada (dipasang ke sysroot)"
+            else
+                echo "  $name $version-$release: sudah ada"
+            fi
+            # tool host dari resep ini (mis. wayland-scanner) tetap dibutuhkan paket lain;
+            # hanya resep yang mengunduh source host-nya sendiri (hostbuild_standalone=1)
+            [ -n "$hostbuild_standalone" ] && { S=$W/src PKG= FILES=$PORTS/$n; hostbuild; }
+            exit 0
         fi
         log "Paket $name $version-$release"
         local B=$W/pkgbuild/$name
@@ -162,7 +175,7 @@ build_one() {
             done
         fi
         # header + library ikut ke sysroot agar paket berikutnya bisa memakainya
-        [ -n "$nosysroot" ] || cp -a "$PKG/." "$TCSYS/"
+        [ -n "$nosysroot" ] || { cp -a "$PKG/." "$TCSYS/"; mkdir -p "$TCSYS/.spk"; touch "$mark"; }
 
         local isz; isz=$(du -sb "$PKG" | cut -f1)
         mkdir -p "$PKG/.spk"
@@ -207,6 +220,44 @@ host_pyparsing() {
     fi
     export PYTHONPATH=$HOSTTOOLS/py${PYTHONPATH:+:$PYTHONPATH}
 }
+# modul python murni dari sdist (Mesa: mako, markupsafe, yaml, packaging)
+host_pymods() {
+    local spec name url sha sub d
+    for spec in "markupsafe $MARKUPSAFE_URL $MARKUPSAFE_SHA256 src/markupsafe" \
+                "mako $MAKO_URL $MAKO_SHA256 mako" \
+                "yaml $PYYAML_URL $PYYAML_SHA256 lib/yaml" \
+                "packaging $PACKAGING_URL $PACKAGING_SHA256 src/packaging"; do
+        set -- $spec; name=$1 url=$2 sha=$3 sub=$4
+        [ -d "$HOSTTOOLS/py/$name" ] && continue
+        d=$W/src/host-py-$name
+        unpack "$(fetch_sum "$url" "$sha")" "$d"
+        mkdir -p "$HOSTTOOLS/py" && cp -r "$d/$sub" "$HOSTTOOLS/py/$name"
+        rm -rf "$d"
+    done
+    export PYTHONPATH=$HOSTTOOLS/py${PYTHONPATH:+:$PYTHONPATH}
+}
+
+# Rust host (rustc + cargo + std musl) di $HOSTTOOLS/rust. Program Rust untuk Senja dibangun
+# dinamis terhadap musl Senja (-crt-static) agar bisa dlopen (libwayland, libEGL, ...).
+host_rust() {
+    local R=$HOSTTOOLS/rust
+    . "$SRC/build/rust.sh"
+    rust_install "$R"
+    export PATH=$R/bin:$PATH CARGO_HOME=$W/cargo
+    export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=$TC/bin/$TARGET-gcc
+    export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS="-C target-feature=-crt-static -C link-arg=--sysroot=$TCSYS"
+    export CC_x86_64_unknown_linux_musl=$TC/bin/$TARGET-gcc CXX_x86_64_unknown_linux_musl=$TC/bin/$TARGET-g++
+    export AR_x86_64_unknown_linux_musl=$TC/bin/$TARGET-ar
+}
+
+# cargo_build PAKET... : bangun (release, Cargo.lock dipatuhi) untuk musl Senja dari $PWD
+cargo_build() {
+    host_rust
+    env -u CC -u CXX -u AR -u CFLAGS -u CXXFLAGS -u LDFLAGS \
+        PKG_CONFIG_ALLOW_CROSS=1 cargo build --release --locked --target x86_64-unknown-linux-musl \
+        -j "$JOBS" $(printf -- '-p %s ' "$@")
+}
+
 # Library/tool native (mis. glib-compile-resources) dipasang resep di $NATIVE;
 # meson menemukannya lewat pkg-config "native".
 NATIVE=$HOSTTOOLS/native

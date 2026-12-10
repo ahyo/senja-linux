@@ -1,0 +1,8 @@
+[package]
+name = "senja-kexec"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+libc.workspace = true

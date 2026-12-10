@@ -9,6 +9,7 @@ GLIB_OPTS="-Dintrospection=disabled -Dtests=false -Dman-pages=disabled -Ddocumen
 
 # glib-compile-resources, glib-mkenums, gdbus-codegen dkk. versi host: dipakai paket
 # GNOME berikutnya saat cross-compile. pcre2 host ikut dibangun dari tarball yang sama.
+hostbuild_standalone=1
 hostbuild() {
     [ "$(cat "$NATIVE/.glib" 2>/dev/null)" = "$version" ] && return
     local pv; pv=$(recipe_var pcre2 version)

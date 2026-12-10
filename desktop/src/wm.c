@@ -1337,6 +1337,9 @@ static void lp_scan(void)
         c[strcspn(c, " ")] = 0;
         if (in_path(c) && !(TT[i].alt && in_path(TT[i].alt))) lp_add(TT[i].name, TT[i].cmd, -2, 1, NULL);
     }
+    /* VS Code versi terbuka: tawarkan pemasangan selama belum ada (entri Flatpak-nya muncul sendiri) */
+    if (access("/var/lib/flatpak/app/com.vscodium.codium", F_OK) && in_path("senja-vscodium"))
+        lp_add("VSCodium (pasang)", "senja-vscodium", -2, 1, NULL);
     qsort(LP.all + nfix, LP.nall - nfix, sizeof *LP.all, lp_cmp);
 }
 
@@ -2275,6 +2278,10 @@ int main(int argc, char **argv)
         return 0;
     }
 
+    /* sekali jalan setelah instalasi (mis. pemasangan VSCodium yang disetujui di senja-install):
+     * skrip di SENJA_DATA menghapus dirinya sendiri bila berhasil */
+    if (!access("/mnt/data/system/firstboot", R_OK))
+        terminal_open(getenv("HOME"), "sh /mnt/data/system/firstboot");
 
     time_t last_sec = 0;
     int last_min = -1;

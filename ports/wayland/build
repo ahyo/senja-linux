@@ -5,6 +5,7 @@ url=https://gitlab.freedesktop.org/wayland/wayland/-/releases/$version/downloads
 sha256=64176eaa46e4969903e286f8e5ef8331affc17fdf03ac9b58381d2b23162b7a3
 deps="libffi"
 # wayland-scanner versi host, untuk paket yang membangkitkan kode protokol
+hostbuild_standalone=1
 hostbuild() {
     [ "$(cat "$NATIVE/.wayland" 2>/dev/null)" = "$version" ] && return
     local d=$W/src/host-wayland

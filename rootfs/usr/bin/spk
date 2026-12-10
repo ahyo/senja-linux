@@ -18,6 +18,10 @@ if mountpoint -q /mnt/data 2>/dev/null; then STORE=/mnt/data/spk; else STORE=/va
 DB=$STORE/db
 PKGS=$STORE/pkgs
 INDEX=$STORE/INDEX
+# ISO edisi dev: paket bawaan di media (read-only), aktif tanpa disalin; daftar: LIST
+# (baris "NAMA VERSI BERKAS DEPS..."). Paket yang juga terpasang di STORE didahulukan.
+BUNDLE=/mnt/media/senja/pkgs
+BDB=/run/spk/bundle-db
 
 B=$(printf '\033[1m'); D=$(printf '\033[2m'); G=$(printf '\033[32m')
 Y=$(printf '\033[33m'); R=$(printf '\033[31m'); N=$(printf '\033[0m')
@@ -84,8 +88,9 @@ ensure_index() {
     spk-verify "$PUBKEY" "$INDEX" "$INDEX.sig" 2>/dev/null || { rm -f "$INDEX"; cmd_update; }
 }
 
-installed() { [ -f "$DB/$1/info" ]; }
-inst_ver()  { sed -n 's/^version=//p' "$DB/$1/info" 2>/dev/null; }
+installed() { [ -f "$DB/$1/info" ] || [ -f "$BDB/$1/info" ]; }
+bundled()   { [ ! -f "$DB/$1/info" ] && [ -f "$BDB/$1/info" ]; }
+inst_ver()  { sed -n 's/^version=//p' "$DB/$1/info" "$BDB/$1/info" 2>/dev/null | head -n 1; }
 
 cmd_search() {
     ensure_index
@@ -127,6 +132,11 @@ cmd_list() {
         n=${d%/info}; n=${n##*/}
         w=; grep -qx "$n" "$STORE/world" 2>/dev/null || w=" ${D}(dependensi)${N}"
         printf "%-16s %s%s\n" "$n" "$(inst_ver "$n")" "$w"
+    done
+    for d in "$BDB"/*/info; do
+        [ -f "$d" ] || continue
+        n=${d%/info}; n=${n##*/}
+        [ -f "$DB/$n/info" ] || printf "%-16s %s %s(bawaan ISO)%s\n" "$n" "$(inst_ver "$n")" "$D" "$N"
     done
 }
 
@@ -296,6 +306,7 @@ cmd_remove() {
     [ $# -gt 0 ] || die "pakai: spk remove NAMA..."
     local p r
     for p in "$@"; do
+        bundled "$p" && die "$p bawaan ISO (read-only), tidak bisa dihapus"
         installed "$p" || die "tidak terpasang: $p"
         r=$(rdeps "$p" | grep -vxF "$(printf '%s\n' "$@")" | tr '\n' ' ')
         [ -z "$r" ] || [ -n "$FORCE" ] || die "$p masih dibutuhkan oleh: $r(pakai -f untuk memaksa)"
@@ -344,13 +355,25 @@ cmd_upgrade() {
 
 # dipanggil rcS: pasang kembali paket yang tersimpan
 cmd_boot() {
-    [ -d "$DB" ] || return 0
     QUIET=1
     for d in "$DB"/*/info; do
         [ -f "$d" ] || continue
         p=${d%/info}; activate "${p##*/}"
     done
+    boot_bundle
     return 0
+}
+
+# ISO dev: aktifkan paket bawaan media yang belum terpasang di STORE
+boot_bundle() {
+    [ -f "$BUNDLE/LIST" ] || return 0
+    local n v f deps
+    while read -r n v f deps; do
+        [ -n "$n" ] && [ ! -f "$DB/$n/info" ] && [ -f "$BUNDLE/$f" ] || continue
+        mkdir -p "$BDB/$n"
+        printf 'name=%s\nversion=%s\nfile=%s\ndeps=%s\n' "$n" "$v" "$f" "$deps" > "$BDB/$n/info"
+        ( DB=$BDB PKGS=$BUNDLE; activate "$n" ) || rm -rf "${BDB:?}/$n"
+    done < "$BUNDLE/LIST"
 }
 
 cmd_clean() {

@@ -73,7 +73,9 @@ desktop/              source Senja Desktop
 iso/                  konfigurasi bootloader
 build/ports.sh        toolchain GCC (musl) + pembangun paket spk
 ports/NAMA/build      resep paket spk
-tools/                spk-verify (verifikasi tanda tangan ed25519)
+tools/                alat sistem kecil dalam C (spk-verify, senja-audio, ...)
+tools-rs/             alat sistem yang sudah ditulis ulang dalam Rust
+                      (senja-mkgpt, senja-efiboot, senja-kexec)
 rootfs/usr/bin/spk    pengelola paket
 ```
 
@@ -85,7 +87,7 @@ cukup lama karena mengompilasi kernel.
 ```sh
 git clone https://github.com/ahyo/senja-linux.git
 cd senja-linux
-make            # hasil: out/senja-0.1-x86_64.iso (+ -mini.iso)
+make            # hasil: out/senja-0.1-x86_64.iso (+ -mini.iso, + -dev.iso bila paket sudah dibangun)
 make run        # coba di QEMU (BIOS)
 make run-uefi   # coba di QEMU (UEFI)
 make desktop    # build ulang desktop + ISO saja (cepat)
@@ -152,12 +154,21 @@ mendeteksi partisi BitLocker dan meminta konfirmasi.
 
 ## Hardware & GPU
 
-`make` menghasilkan dua ISO:
+`make` menghasilkan tiga ISO:
 
 | ISO | Isi | Untuk |
 |-----|-----|-------|
 | `senja-0.1-x86_64.iso` | sistem + paket driver `/senja/drivers.sqfs` | PC & laptop |
 | `senja-0.1-x86_64-mini.iso` | sistem saja | VM & paket portable |
+| `senja-0.1-x86_64-dev.iso` | seperti ISO utama + paket programmer siap pakai | langsung kerja setelah install |
+
+ISO **dev** membawa paket spk di `/senja/pkgs` (daftar: `DEV_PKGS` di
+`build/versions.sh`, beserta dependensinya): git, curl, Node.js, Python,
+vim, nano, tmux, htop, llama.cpp, WordCraft, GridCraft, wordcraft-cli,
+Flatpak dan Xwayland. Paket itu aktif langsung dari ISO (`spk list` menandainya
+"bawaan ISO") dan disalin `senja-install` ke `SENJA_DATA`, jadi setelah
+install semuanya sudah terpasang dan bisa diperbarui dengan `spk upgrade`.
+VSCodium tidak ada di ISO (lihat [VS Code](#vs-code-vscodium)).
 
 Paket driver berisi modul kernel GPU (i915, xe, amdgpu, radeon, nouveau),
 audio (HDA Intel + codec Realtek/Conexant/Cirrus/HDMI, USB audio), dan Wi-Fi
@@ -221,7 +232,19 @@ spk list | spk remove NAMA | spk upgrade
   lagi setiap boot. Tanpa partisi itu paket hilang saat dimatikan.
 - `pip` dan `npm -g` memasang ke `~/.local` (sudah ada di `PATH`).
 
-### Dokumen kantor (Word)
+### Dokumen kantor: WordCraft & GridCraft
+
+```sh
+spk install wordcraft gridcraft     # sudah terpasang di ISO dev
+```
+
+[WordCraft](https://github.com/storytold/wordcraft) (pengolah kata: docx, odt,
+pdf) dan [GridCraft](https://github.com/storytold/gridcraft) (spreadsheet:
+xlsx, ods, csv), keduanya Apache-2.0 dan ditulis dalam Rust, dibangun dari
+source. Jendelanya digambar wgpu lewat OpenGL ES dari Mesa (driver softpipe,
+render di CPU) dan tampil sebagai aplikasi Wayland di Senja Desktop.
+
+### Dokumen kantor dari terminal
 
 ```sh
 spk install wordcraft-cli
@@ -234,8 +257,7 @@ wordcraft-cli render laporan.docx hal1.png       # gambar halaman 1
 ulang ke biner musl statis. Paket `fonts-office` ikut terpasang: Liberation
 (pengganti Arial, Times New Roman, Courier New), Carlito (Calibri) dan
 Caladea (Cambria) dengan ukuran huruf yang sama, jadi tata letak PDF cocok
-dengan Word. Aplikasi grafis WordCraft belum bisa jalan karena butuh
-Wayland/X11 dan OpenGL.
+dengan Word.
 
 ### AI lokal (llama.cpp)
 
@@ -265,6 +287,22 @@ senja-ai agent           # agen coding (opencode) memakai server lokal
   dipatok. Untuk coding, model `coder` jauh lebih baik daripada model kecil.
 - `llama-server` tidak menyertakan UI web (butuh build npm); pakai `chat`,
   `agent`, atau API-nya.
+
+### VS Code (VSCodium)
+
+Microsoft VS Code tidak boleh disebarkan ulang di ISO, jadi Senja memakai
+[VSCodium](https://vscodium.com) (build VS Code sumber terbuka, MIT) dari
+Flathub. `senja-install` menawarkannya; bila disetujui, VSCodium diunduh
+(sekitar 4 GB ruang disk termasuk runtime Flatpak) saat Senja pertama kali
+menyala dari disk. Bisa juga kapan saja:
+
+```sh
+senja-vscodium install   # atau "VSCodium (pasang)" di Aplikasi (F4)
+senja-vscodium           # jalankan
+senja-vscodium remove
+```
+
+Butuh partisi `SENJA_DATA` dan internet.
 
 ### Aplikasi grafis: Chromium, Chrome, dll. (Flatpak)
 
@@ -341,8 +379,9 @@ Untuk pengelola proyek: `build/package.sh` membuat `out/release/update/`
 ## Batasan saat ini
 
 - Render masih di CPU (tanpa akselerasi 3D), tapi tampil lewat KMS + vsync.
-- Aplikasi Wayland memakai buffer memori (`wl_shm`); belum ada dmabuf/EGL,
-  jadi aplikasi yang wajib OpenGL belum jalan. Chromium/Chrome tetap jalan
+- Aplikasi Wayland memakai buffer memori (`wl_shm`); belum ada dmabuf.
+  OpenGL ES tersedia lewat Mesa softpipe (render di CPU, cukup untuk
+  WordCraft/GridCraft, tidak untuk game 3D); belum ada driver GPU Mesa. Chromium/Chrome tetap jalan
   (render di CPU). Xwayland juga tanpa akselerasi (tanpa GLX/glamor), jadi
   aplikasi X11 yang wajib OpenGL belum jalan. Clipboard X11 hanya teks.
 - Belum ada xdg-desktop-portal: dialog buka/simpan berkas memakai dialog

@@ -1,0 +1,8 @@
+[package]
+name = "senja-efiboot"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+libc.workspace = true

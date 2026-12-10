@@ -1,0 +1,18 @@
+name=mesa version=26.3.2
+desc="OpenGL / OpenGL ES / EGL (Mesa): render software softpipe, untuk aplikasi GPU seperti WordCraft & GridCraft"
+license=MIT
+url=https://archive.mesa3d.org/mesa-$version.tar.xz
+sha256=a517285df253e605b5f5cb3ed600c2b2d44540e32ce46aa118d244bec89b103d
+deps="libdrm wayland expat zlib zstd"
+makedeps="wayland-protocols"
+# Tanpa LLVM: hanya softpipe (CPU). Gambar ditampilkan lewat wl_shm, karena compositor sde
+# belum mendukung linux-dmabuf; driver GPU hardware menyusul bersama dukungan dmabuf.
+build() {
+    host_pymods
+    meson_build -Dplatforms=wayland -Dgallium-drivers=softpipe -Dvulkan-drivers= \
+        -Dllvm=disabled -Degl=enabled -Dgbm=enabled -Dgles1=disabled -Dgles2=enabled -Dopengl=true \
+        -Dglx=disabled -Dglvnd=disabled -Dvalgrind=disabled -Dlibunwind=disabled \
+        -Dzstd=enabled -Dexpat=enabled -Dbuild-tests=false -Dvideo-codecs= \
+        -Dgallium-va=disabled -Dmicrosoft-clc=disabled -Dandroid-libbacktrace=disabled
+    rm -rf "$PKG/usr/include" "$PKG/usr/lib/pkgconfig" "$PKG/usr/share/vulkan" 2>/dev/null || true
+}

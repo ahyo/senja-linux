@@ -82,6 +82,15 @@ Buka http://localhost:3000 di browser komputer host (versi portable).
 
 pip install / npm install -g memasang ke ~/.local (sudah di PATH).
 
+Dokumen kantor (aplikasi grafis, sudah ada di ISO dev):
+  spk install wordcraft gridcraft
+  WordCraft (docx/odt/pdf) dan GridCraft (xlsx/ods/csv) ada di Aplikasi (F4).
+
+VS Code: pakai VSCodium (VS Code sumber terbuka) dari Flathub, butuh SENJA_DATA
+dan internet (sekitar 4 GB ruang disk, termasuk runtime Flatpak):
+  senja-vscodium install   (atau "VSCodium (pasang)" di Aplikasi)
+  senja-vscodium           jalankan
+
 Dokumen Word (docx) dari terminal:
   spk install wordcraft-cli
   wordcraft-cli convert laporan.docx laporan.pdf   (juga odt, rtf, md, html, txt)

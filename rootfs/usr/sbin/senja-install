@@ -120,6 +120,7 @@ install_to() {
         ask "Salin isi SENJA_DATA yang sekarang (berkas, paket, aplikasi: ${used:-?} MB) ke disk baru? [Y/n]"
         case "$REPLY" in n|N|t|T) ;; *) COPY=1 ;; esac
     fi
+    ask_vscodium
     echo
     ask "Ketik nama disk (${B}$d${N}) untuk menghapus dan memasang Senja, atau Enter untuk batal:"
     [ "$REPLY" = "$d" ] || die "dibatalkan, disk tidak diubah"
@@ -143,12 +144,14 @@ install_to() {
     [ -n "$DRV" ] && { cp "$DRV" $W/boot/senja/drivers.sqfs || die "gagal menyalin paket driver"; }
     cp /etc/os-release $W/boot/senja/os-release
     printf 'Senja Linux - terpasang %s dari %s\n' "$(date '+%F %T')" "$K" > $W/boot/senja/INSTALL.txt
+    mount ${p}2 $W/data || die "gagal memasang ${p}2"
     if [ -n "$COPY" ]; then
-        mount ${p}2 $W/data || die "gagal memasang ${p}2"
         msg "menyalin isi SENJA_DATA (bisa beberapa menit)"
         (cd /mnt/data && tar -cf - --exclude=./lost+found .) | (cd $W/data && tar -xpf -) ||
             die "gagal menyalin isi SENJA_DATA"
     fi
+    copy_bundle $W/data || die "gagal menyalin paket bawaan"
+    write_firstboot $W/data
     sync
     cleanup
     register_boot "/dev/$d" 1 '\EFI\BOOT\BOOTX64.EFI'
@@ -271,6 +274,7 @@ install_beside() {
         ask "Salin isi SENJA_DATA yang sekarang (${used:-?} MB) ke partisi baru? [Y/n]"
         case "$REPLY" in n|N|t|T) ;; *) COPY=1 ;; esac
     fi
+    ask_vscodium
     echo
     ask "Ketik ${B}pasang${N} untuk melanjutkan, atau Enter untuk batal:"
     [ "$REPLY" = pasang ] || die "dibatalkan, disk tidak diubah"
@@ -301,6 +305,8 @@ install_beside() {
         cp "$DRV" $W/data/system/base/drivers.sqfs.new && mv $W/data/system/base/drivers.sqfs.new $W/data/system/base/drivers.sqfs ||
             die "gagal menyalin paket driver"
     fi
+    copy_bundle $W/data || die "gagal menyalin paket bawaan"
+    write_firstboot $W/data
     msg "menyalin kernel Senja ke partisi UEFI"
     mount -t vfat "$esp" $W/esp || die "gagal memasang partisi UEFI $esp"
     mkdir -p $W/esp/EFI/senja
@@ -328,6 +334,55 @@ install_beside() {
     echo "  - Dari Senja ke Windows: menu Senja > ${B}Mulai Ulang ke Windows${N}."
     echo "  - Secure Boot harus dimatikan di pengaturan BIOS/UEFI."
     echo "  Cadangan tabel partisi lama: SENJA_DATA/system/base/gpt-head.bin dan gpt-tail.bin."
+}
+
+# ISO edisi dev: paket bawaan media disalin ke SENJA_DATA baru sebagai paket spk terpasang
+copy_bundle() { # copy_bundle DIR_SENJA_DATA
+    bd=
+    for x in /mnt/media/senja/pkgs $W/media/senja/pkgs; do [ -f "$x/LIST" ] && { bd=$x; break; }; done
+    [ -n "$bd" ] || return 0
+    msg "memasang paket bawaan ISO dev ($(du -sm "$bd" | cut -f1) MB)"
+    mkdir -p "$1/spk/pkgs" "$1/spk/db"
+    while read -r n v f deps; do
+        [ -n "$n" ] || continue
+        [ -f "$1/spk/db/$n/info" ] && continue          # sudah ikut tersalin dari SENJA_DATA lama
+        cp "$bd/$f" "$1/spk/pkgs/$f.new" && mv "$1/spk/pkgs/$f.new" "$1/spk/pkgs/$f" || return 1
+        mkdir -p "$1/spk/db/$n"
+        printf 'name=%s\nversion=%s\nfile=%s\ndeps=%s\n' "$n" "$v" "$f" "$deps" > "$1/spk/db/$n/info"
+        grep -qx "$n" "$1/spk/world" 2>/dev/null || echo "$n" >> "$1/spk/world"
+    done < "$bd/LIST"
+}
+
+# VSCodium (VS Code sumber terbuka) dari Flathub saat Senja pertama kali menyala dari disk
+ask_vscodium() {
+    VSC=
+    echo
+    echo "VSCodium adalah VS Code versi sumber terbuka (MIT). Programnya tidak ada di ISO; Senja bisa"
+    echo "mengunduhnya dari Flathub (butuh internet, sekitar 4 GB ruang disk) saat pertama kali menyala dari disk."
+    ask "Pasang VSCodium otomatis saat boot pertama? [y/N]"
+    case "$REPLY" in y|Y|ya|Ya) VSC=1 ;; esac
+}
+write_firstboot() { # write_firstboot DIR_SENJA_DATA
+    [ -n "$VSC" ] || return 0
+    mkdir -p "$1/system"
+    cat > "$1/system/firstboot" <<'FB'
+#!/bin/sh
+# Dibuat senja-install: pemasangan yang Anda setujui saat instalasi. Terhapus sendiri bila berhasil.
+echo "Menyiapkan Senja: memasang VSCodium (disetujui saat instalasi)"
+echo
+until wget -q -T 5 -O /dev/null https://dl.flathub.org/repo/summary.idx 2>/dev/null; do
+    echo "Belum ada internet. Hubungkan dulu (ikon jaringan di bar atas), lalu tekan Enter."
+    printf "Ketik 'lewati' untuk tidak memasang VSCodium: "; read -r a
+    [ "$a" = lewati ] && { rm -f /mnt/data/system/firstboot; echo "Dilewati. Pasang nanti dengan: senja-vscodium install"; exit 0; }
+done
+if senja-vscodium install; then
+    rm -f /mnt/data/system/firstboot
+    echo; echo "Selesai. VSCodium ada di Aplikasi (F4)."
+else
+    echo; echo "Gagal; akan dicoba lagi saat Senja menyala berikutnya (atau jalankan: senja-vscodium install)."
+fi
+printf 'Tekan Enter untuk menutup. '; read -r _
+FB
 }
 
 main() {
