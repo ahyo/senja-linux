@@ -2,6 +2,7 @@ name=nodejs version=26.14.0
 desc="Runtime JavaScript Node.js (LTS) + npm"
 license=MIT
 # build musl resmi dari proyek Node.js (unofficial-builds.nodejs.org)
+nosrc=1   # biner resmi (MIT), bukan source: tidak ikut downloads/upstream/ports
 url=https://unofficial-builds.nodejs.org/download/release/v$version/node-v$version-linux-x64-musl.tar.xz
 sha256=18ec96736b024ca08d6f4175465a52248becf10fc67493f584e2a716431e233f
 deps="gcc-libs"

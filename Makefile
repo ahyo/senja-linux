@@ -44,20 +44,23 @@ pkg: image
 packages: image
 	$(DOCKER) run $(RUNARGS) $(IMAGE) bash -c 'bash /src/build/ports.sh all && rsync -a --delete /work/repo/x86_64/ /src/out/packages/'
 
+# unggahan besar lewat jaringan yang bisa putus: sisa unggahan disimpan di folder tersembunyi
+# (bukan di nama berkas asli) dan dilanjutkan pada percobaan berikutnya
+RSYNC = rsync -az --partial-dir=.rsync-partial -e 'ssh -o ServerAliveInterval=15 -o ServerAliveCountMax=8'
 PKG_DEST ?= bee.project:/var/www/senja-linux.online/packages/x86_64/
 publish-packages:   # paket dulu, INDEX terakhir, berkas lama dihapus paling akhir
 	ssh bee.project mkdir -p /var/www/senja-linux.online/packages/x86_64
-	rsync -az -e ssh --exclude 'INDEX*' out/packages/ $(PKG_DEST)
-	rsync -az -e ssh out/packages/INDEX out/packages/INDEX.sig $(PKG_DEST)
-	rsync -az --delete -e ssh out/packages/ $(PKG_DEST)
+	$(RSYNC) --exclude 'INDEX*' out/packages/ $(PKG_DEST)
+	$(RSYNC) out/packages/INDEX out/packages/INDEX.sig $(PKG_DEST)
+	$(RSYNC) --delete out/packages/ $(PKG_DEST)
 
 UPD_DEST ?= bee.project:/var/www/senja-linux.online/downloads/update/
 publish-update:     # senja-update: berkas dulu, manifest terakhir, versi lama dihapus paling akhir
 	test -f out/release/update/manifest.sig
 	ssh bee.project mkdir -p /var/www/senja-linux.online/downloads/update
-	rsync -az -e ssh --exclude 'manifest*' out/release/update/ $(UPD_DEST)
-	rsync -az -e ssh out/release/update/manifest out/release/update/manifest.sig $(UPD_DEST)
-	rsync -az --delete -e ssh out/release/update/ $(UPD_DEST)
+	$(RSYNC) --exclude 'manifest*' out/release/update/ $(UPD_DEST)
+	$(RSYNC) out/release/update/manifest out/release/update/manifest.sig $(UPD_DEST)
+	$(RSYNC) --delete out/release/update/ $(UPD_DEST)
 
 stage-%: image
 	$(DOCKER) run $(RUNARGS) $(IMAGE) bash /src/build/build.sh $*

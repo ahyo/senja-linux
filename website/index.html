@@ -274,23 +274,24 @@ footer .wrap{display:flex;gap:24px;justify-content:space-between;flex-wrap:wrap}
         <ol>
           <li><b>Full</b> (77 MB): for real PCs and laptops. Includes GPU, sound and Wi-Fi drivers with their firmware.</li>
           <li><b>Mini</b> (15 MB): for virtual machines.</li>
-          <li><b>Dev</b> (DEVSIZE MB): the full ISO plus a ready-to-use programmer setup: git, Node.js, Python, vim, tmux, llama.cpp, and the WordCraft and GridCraft office apps. After installing, everything is already there. VSCodium can be added during install.</li>
+          <li><b>Dev</b> (294 MB): the full ISO plus a ready-to-use programmer setup: git, Node.js, Python, vim, tmux, llama.cpp, and the WordCraft and GridCraft office apps. After installing, everything is already there. VSCodium can be added during install.</li>
           <li>All three boot on BIOS and UEFI. Write to USB with Rufus, balenaEtcher or <code>dd</code>.</li>
         </ol>
         <a class="btn btn-ghost" href="downloads/senja-linux-0.1-x86_64.iso">Full ISO · 77 MB</a>
         <a class="btn btn-ghost" style="margin-top:10px" href="downloads/senja-linux-0.1-x86_64-mini.iso">Mini ISO · 15 MB</a>
-        <a class="btn btn-ghost" style="margin-top:10px" href="downloads/senja-linux-0.1-x86_64-dev.iso">Dev ISO · DEVSIZE MB</a>
+        <a class="btn btn-ghost" style="margin-top:10px" href="downloads/senja-linux-0.1-x86_64-dev.iso">Dev ISO · 294 MB</a>
       </div>
     </div>
     <div class="sha">
       Source code: <a href="https://github.com/ahyo/senja-linux">github.com/ahyo/senja-linux</a> or <a href="downloads/senja-linux-0.1-src.tar.gz">senja-linux-0.1-src.tar.gz</a> (build scripts, configs, desktop) ·
       unmodified upstream sources: <a href="downloads/upstream/">downloads/upstream/</a> ·
       <a href="downloads/SHA256SUMS">SHA256SUMS</a>
-      <pre>c241b78e3f28cc2eef2bdb29e26d26ea8dd7fcc56e089e307595c0f4adaf45ed  senja-linux-0.1-x86_64-mini.iso
-33b2e677d0a1efbaf0da1a8920329415c2d8ef5af7fca8d770bfcfb724c7723a  senja-linux-0.1-x86_64.iso
-0d829bce83f3a92f0d787be0032c2ed30cad0b422c2615d7e49f6707ae1238b0  senja-linux-0.1-windows-x64.zip
-df0208d6838bfdca9073b86c34293ea7d123061fdc8fe53aa949cd3423462534  senja-linux-0.1-portable-linux.tar.gz
-77da9bbd43f0ba5fe1f9f5ac45b197bb3764b2b4cdf9575e190cff2daf7e3f22  senja-linux-0.1-src.tar.gz</pre>
+      <pre>151b3117912fe4581a44fce56b2aaa6954da8898fdac1c38a5edc8e106e1e79d  senja-linux-0.1-x86_64-dev.iso
+76c49707d604a72c097e638159c3c8359475d8894c0c66fee0ef26d0eb9e0b24  senja-linux-0.1-x86_64-mini.iso
+b320304f9bf4f4c955e8dfea9bc96d43a0731574d5ab440cfe6d58e03b396472  senja-linux-0.1-x86_64.iso
+fe39c954ee48980a92a067b43c0c8b5fe7b7442403ab8fd0206e4621f0fdc250  senja-linux-0.1-windows-x64.zip
+bdde142d8fd03ab212f524bb5d33c691d7a91985269a181fa2e80c3146faf7f5  senja-linux-0.1-portable-linux.tar.gz
+4e4dab1f1ed79f0b1eef5e99708ae80834828f6e15f12cca403de33e5f193848  senja-linux-0.1-src.tar.gz</pre>
     </div>
   </div>
 </section>
@@ -387,6 +388,26 @@ df0208d6838bfdca9073b86c34293ea7d123061fdc8fe53aa949cd3423462534  senja-linux-0.
       <p>How Senja has grown, newest first. Every step is a commit on <a href="https://github.com/ahyo/senja-linux">GitHub</a>, so you can see exactly what changed.</p>
     </div>
     <ol class="tl">
+      <li>
+        <div class="when">11 December 2026</div>
+        <h3>A ready-to-use ISO for programmers</h3>
+        <ul>
+          <li>New <b>Dev ISO</b>: the full ISO plus 67 packages that work straight from the USB stick and are installed with Senja: git, curl, Node.js, Python, vim, nano, tmux, htop, llama.cpp, Flatpak and Xwayland. After installing, everything is ready to use and updates with <code>spk upgrade</code>.</li>
+          <li>The open-source office apps <b>WordCraft</b> (documents: docx, odt, pdf) and <b>GridCraft</b> (spreadsheets: xlsx, ods, csv), built from source. They draw with OpenGL ES from Mesa, which is now packaged for Senja (software rendering, no LLVM needed).</li>
+          <li><b>VSCodium</b>, the open-source build of VS Code: the installer asks whether you want it. If you agree, it is downloaded from Flathub the first time Senja starts from disk. Microsoft's own VS Code may not be redistributed, so it is not on the ISO. You can also install it later from the app menu or with <code>senja-vscodium install</code>.</li>
+        </ul>
+        <a class="src" href="https://github.com/ahyo/senja-linux/commit/e5ba4ab">commit e5ba4ab</a>
+      </li>
+      <li>
+        <div class="when">11 December 2026</div>
+        <h3>System tools rewritten in Rust</h3>
+        <ul>
+          <li>The tools the installer relies on most were rewritten in Rust: <code>senja-mkgpt</code> (partition tables), <code>senja-efiboot</code> (the UEFI boot menu) and <code>senja-kexec</code> (switching to an updated system without a full restart).</li>
+          <li>The new versions only replaced the C ones after producing byte-identical partition tables and boot entries, and after passing the same VM tests: installing on a whole disk, installing next to Windows, restarting into Windows and switching kernels.</li>
+          <li>This is the first step of a gradual rewrite. More tools, and later the desktop, follow piece by piece, each switched over only once it matches the C version.</li>
+        </ul>
+        <a class="src" href="https://github.com/ahyo/senja-linux/commit/e5ba4ab">commit e5ba4ab</a>
+      </li>
       <li>
         <div class="when">7 December 2026</div>
         <h3>Local AI and a coding agent</h3>
@@ -541,7 +562,7 @@ df0208d6838bfdca9073b86c34293ea7d123061fdc8fe53aa949cd3423462534  senja-linux-0.
     <div class="head"><h2>FAQ</h2></div>
     <details><summary>Is Senja based on TinyCore, Alpine or Debian?</summary><p>No. Senja doesn't reuse another distribution's packages, scripts or repositories. The kernel, libc, BusyBox and tools are compiled from their original upstream releases, and the desktop, init scripts and build system were written for Senja.</p></details>
     <details><summary>What language is the interface in?</summary><p>In version 0.1 the desktop's menus and labels are in Indonesian, because the project started there. Keyboard shortcuts and the code tools work the same in any language. An English interface is planned for the next release.</p></details>
-    <details><summary>How do I install more software?</summary><p>With <code>spk</code>, Senja's own package manager. Run <code>spk install git nodejs python vim</code> in the terminal, or <code>spk search</code> to see what is available: Node.js, CPython with pip, Git, curl, OpenSSL, Vim, nano, tmux, htop, the WordCraft document converter and more. Packages are compressed squashfs images that are mounted rather than unpacked, so they hardly use RAM. The package index is signed with ed25519 and every package is checked by SHA-256. With a <code>SENJA_DATA</code> partition (or the disk that comes with the portable bundles) installed packages survive a reboot.</p></details>
+    <details><summary>How do I install more software?</summary><p>With <code>spk</code>, Senja's own package manager. Run <code>spk install git nodejs python vim</code> in the terminal, or <code>spk search</code> to see what is available: Node.js, CPython with pip, Git, curl, OpenSSL, Vim, nano, tmux, htop, the WordCraft document converter and more. The Dev ISO already includes the common ones. Packages are compressed squashfs images that are mounted rather than unpacked, so they hardly use RAM. The package index is signed with ed25519 and every package is checked by SHA-256. With a <code>SENJA_DATA</code> partition (or the disk that comes with the portable bundles) installed packages survive a reboot.</p></details>
     <details><summary>Can I run a browser like Chrome?</summary><p>Yes, through Flatpak. With a <code>SENJA_DATA</code> partition (Flatpak runtimes take 1 to 2 GB), run <code>spk install flatpak xwayland</code> and then <code>flatpak install flathub org.chromium.Chromium</code> or <code>com.google.Chrome</code>. The browser then appears in Search (Alt+Space), or start it with <code>senja-app org.chromium.Chromium</code>. Pages are drawn on the CPU, so it is fine for browsing and web development but not for 3D. Other apps from Flathub can be installed the same way, but only Chromium and Chrome have been tested so far. For apps that only support X11, also run <code>spk install xwayland</code>. Without a data partition, use the browser on your own computer: the portable bundles forward ports 3000, 5173 and 8080 from Senja, so <code>http://localhost:3000</code> opens your app.</p></details>
     <details><summary>Can I build web apps with Next.js or Vite?</summary><p>Yes. Run <code>spk install nodejs git</code>, then for example <code>npx create-next-app@latest app &amp;&amp; cd app &amp;&amp; npm run dev -- -H 0.0.0.0</code> and open <code>http://localhost:3000</code> on your computer. Give Senja at least 2 GB of RAM for this; the portable bundles use half of your computer's RAM (up to 4 GB), and Senja adds compressed swap (zram) automatically. <code>npm install -g</code> and <code>pip install</code> go to <code>~/.local</code>.</p></details>
     <details><summary>Will my files be saved?</summary><p>By default Senja is a live system, so changes are gone after you shut it down. To keep your home folder, create a partition (ext4, FAT or exFAT) labelled <code>SENJA_DATA</code>, for example on the same USB stick. Senja mounts it as <code>/root</code> automatically at every boot and keeps installed packages and Flatpak apps there too. The portable bundles already include such a disk (<code>senja-data.qcow2</code>).</p></details>
@@ -551,10 +572,11 @@ df0208d6838bfdca9073b86c34293ea7d123061fdc8fe53aa949cd3423462534  senja-linux-0.
     <details><summary>Which graphics cards are supported?</summary><p>The full ISO detects Intel (HD/UHD/Iris/Arc), AMD Radeon and NVIDIA cards up to the GTX 10-series at boot and loads their native drivers. The desktop then runs at your monitor's native resolution and is synced to vsync, so there is no tearing. NVIDIA RTX cards (Turing and newer) need firmware that is too large to include, so they use the firmware framebuffer instead, which still works but runs at the resolution the firmware picked. Drawing is still done on the CPU; there is no 3D acceleration yet.</p></details>
     <details><summary>The screen goes black after the boot logo. What now?</summary><p>That means a GPU driver didn't work with your card. Reboot, type <code>safe</code> at the <code>boot:</code> prompt and press Enter. Senja then skips the native drivers and uses the firmware framebuffer. The <code>boot:</code> prompt appears when booting in BIOS/CSM mode. If you use UEFI and the screen is black, use the mini ISO, which has no native GPU drivers. Please email the output of <code>senja-hw</code> so the card can be fixed.</p></details>
     <details><summary>Does it support Wi-Fi or sound?</summary><p>Yes, with the full ISO. Wi-Fi works with most Intel, Realtek, MediaTek and Qualcomm Atheros cards, including WPA3. Click the network icon in the top bar to pick a network, or run <code>senja-wifi connect "Network name"</code>. Broadcom cards are not supported yet, so use a cable or USB tethering from your phone there. Sound works on Intel HD Audio and USB audio devices, and the volume keys work. On recent Intel laptops the speakers and headphones usually work, but the built-in digital microphone does not yet, because that needs the SOF driver. Run <code>senja-hw</code> to see what was detected.</p></details>
-    <details><summary>Can I work with Word documents?</summary><p>From the terminal, yes. <code>spk install wordcraft-cli</code> installs the command-line version of <a href="https://github.com/storytold/wordcraft">WordCraft</a>, an open-source word processor written in Rust. It converts .docx to PDF, ODT, RTF, HTML, Markdown and plain text and back, prints a document's text, and renders pages to PNG, for example <code>wordcraft-cli convert report.docx report.pdf</code>. It also installs Liberation, Carlito and Caladea, fonts with the same letter widths as Arial, Times New Roman, Calibri and Cambria, so PDFs keep Word's layout. Graphical word processors from Flathub have not been tested on Senja yet.</p></details>
+    <details><summary>Can I use VS Code?</summary><p>Yes, as <a href="https://vscodium.com">VSCodium</a>, the open-source (MIT) build of VS Code with the same editor and extension API, using the Open VSX extension registry. Microsoft's own VS Code builds may not be redistributed, so neither is on the ISO. When you install Senja to disk, the installer asks whether you want VSCodium. If you say yes, a terminal opens the first time Senja starts from disk and downloads it from Flathub (it needs an internet connection and about 4 GB of disk space, including the Flatpak runtime). You can also install it any time with "VSCodium (pasang)" in the app menu or <code>senja-vscodium install</code>. It needs a <code>SENJA_DATA</code> partition.</p></details>
+    <details><summary>Can I work with Word documents?</summary><p>Yes. <code>spk install wordcraft gridcraft</code> installs <a href="https://github.com/storytold/wordcraft">WordCraft</a> (documents) and <a href="https://github.com/storytold/gridcraft">GridCraft</a> (spreadsheets), two open-source office apps written in Rust. They are already included in the Dev ISO. They open and save .docx, .odt and PDF, and .xlsx, .ods and .csv. Senja draws them with Mesa on the CPU, which is fine for office work. From the terminal, <code>spk install wordcraft-cli</code> installs the command-line version of <a href="https://github.com/storytold/wordcraft">WordCraft</a>, an open-source word processor written in Rust. It converts .docx to PDF, ODT, RTF, HTML, Markdown and plain text and back, prints a document's text, and renders pages to PNG, for example <code>wordcraft-cli convert report.docx report.pdf</code>. It also installs Liberation, Carlito and Caladea, fonts with the same letter widths as Arial, Times New Roman, Calibri and Cambria, so PDFs keep Word's layout.</p></details>
     <details><summary>Is the "python" command real Python?</summary><p>It is MicroPython 1.29, a compact implementation of Python 3. It covers most of the language and is good for learning and scripting, but it can't run packages from PyPI that depend on CPython. For full CPython 3.15 with pip, run <code>spk install python</code> and use <code>python3</code>.</p></details>
     <details><summary>Is there a password?</summary><p>No. Senja boots straight into the desktop as <code>root</code>. It is meant as a personal live system for coding, not a multi-user server. Apps installed with Flatpak are the exception: they run as a normal user, <code>senja</code>, so their sandbox works.</p></details>
-    <details><summary>What about licenses?</summary><p>The Senja desktop and build scripts are MIT licensed. Upstream components keep their own licenses: Linux and BusyBox (GPLv2), musl (MIT), TinyCC (LGPL), GNU make (GPLv3), Lua and MicroPython (MIT), fonts (SIL OFL), and QEMU in the portable bundles (GPLv2). GPU firmware in the full ISO comes from linux-firmware and is redistributed under its own licenses, which are included next to the files. The exact upstream sources for this release are in <a href="downloads/upstream/">downloads/upstream/</a>.</p></details>
+    <details><summary>What about licenses?</summary><p>The Senja desktop and build scripts are MIT licensed. Upstream components keep their own licenses: Linux and BusyBox (GPLv2), musl (MIT), TinyCC (LGPL), GNU make (GPLv3), Lua and MicroPython (MIT), fonts (SIL OFL), and QEMU in the portable bundles (GPLv2). GPU firmware in the full ISO comes from linux-firmware and is redistributed under its own licenses, which are included next to the files. The packages bundled in the Dev ISO (Mesa, Node.js, Python, git, WordCraft, GridCraft and others) keep their own licenses too, and their sources are in <a href="downloads/upstream/ports/">downloads/upstream/ports/</a>. The exact upstream sources for this release are in <a href="downloads/upstream/">downloads/upstream/</a>.</p></details>
   </div>
 </section>
 

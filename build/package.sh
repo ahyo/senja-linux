@@ -74,15 +74,24 @@ for f in "$LINUX_URL" "$MUSL_URL" "$BUSYBOX_URL" "$SYSLINUX_URL" "$MAKE_URL" "$L
 done
 cp "$W/dl/tcc-$TCC_COMMIT.tar.gz" "$R/upstream/"
 cp "$W/dl/tweetnacl.c" "$W/dl/tweetnacl.h" "$R/upstream/"
-# ISO dev membawa paket dari ports/: source upstream tiap paket ikut (lisensi GPL dll.)
+# ISO dev membawa paket dari ports/: source upstream tiap paket ikut (lisensi GPL dll.).
+# Paket yang diambil dari repo belum tentu punya source di $W/dl: unduh + periksa sha256 resepnya.
+# Resep biner resmi (nosrc=1, mis. nodejs) dilewati.
 if [ -f "$DEV" ] && [ -f "$OUT/dev-pkgs.list" ]; then
     mkdir -p "$R/upstream/ports"
     while read -r n _; do
-        ( url= srcfile=; . "$SRC/ports/$n/build" 2>/dev/null
-          [ "$n" = gcc-libs ] && url=$GCC_URL         # libstdc++/libgcc dari toolchain GCC
-          [ -n "$url" ] || exit 0
+        ( set +eu
+          url= srcfile= sha256= nosrc=
+          . "$SRC/ports/$n/build" >/dev/null 2>&1
+          [ "$n" = gcc-libs ] && { url=$GCC_URL sha256= srcfile=; }   # libstdc++/libgcc dari toolchain GCC
+          [ -n "$url" ] && [ -z "$nosrc" ] || exit 0
           f=$W/dl/${srcfile:-$(basename "${url%%\?*}")}
-          [ -f "$f" ] && cp "$f" "$R/upstream/ports/" || echo "source tidak ada untuk $n: $f" >&2 )
+          if [ ! -s "$f" ]; then
+              curl -fsSL --retry 6 --retry-delay 3 --retry-all-errors -C - -o "$f.part" "$url" && mv "$f.part" "$f" ||
+                  { echo "gagal mengunduh source $n: $url" >&2; exit 1; }
+          fi
+          [ -z "$sha256" ] || echo "$sha256  $f" | sha256sum -c --quiet - || { echo "checksum salah: $f" >&2; exit 1; }
+          cp "$f" "$R/upstream/ports/" ) || exit 1
     done < "$OUT/dev-pkgs.list"
 fi
 
